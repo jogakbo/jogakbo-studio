@@ -1,0 +1,32 @@
+/* 폰트 셀프 호스팅.
+ *
+ * 예전에는 index.html 에서 Google Fonts 를 불러왔다. 이 앱은 로컬에서 도는데
+ * 외부 CDN 에 매달려 있어, 네트워크가 없으면 시스템 폰트로 떨어지고 화면이
+ * 다르게 보였다(콘솔에도 ERR_CONNECTION_REFUSED 가 계속 찍혔다).
+ * 오픈소스로 배포할 때도 외부 의존은 줄이는 편이 낫다.
+ *
+ * subset 을 골라 담는다. @fontsource/noto-sans-kr 전체는 48MB 지만 실제로
+ * 필요한 korean/latin subset 은 weight 당 540KB 정도다. 로컬에서 서빙하므로
+ * 이 정도는 즉시 로드된다.
+ *
+ * weight 는 400(본문) · 700(제목) 둘만.
+ * 300 은 이전에 선언만 돼 있고 쓰이지 않아 뺐다.
+ * 500 도 뺐다(2026-11-25) — 한글 500 파일 하나가 552KB 인데, 지식베이스 탭에
+ * 들어갈 때 처음 받느라 밖(테일스케일)에서는 탭이 몇 초 비었다. 500 으로
+ * 적힌 글자는 브라우저가 가장 가까운 400 으로 그린다(눈으로는 거의 같다).
+ */
+
+/* 본문 — Noto Sans KR 하나로(2026-11-25). Inter 는 AI 화면의 기본값이라 뺐다. */
+
+/* 코드·수치 — JetBrains Mono */
+@import '@fontsource/jetbrains-mono/latin-400.css';
+@import '@fontsource/jetbrains-mono/latin-500.css';
+@import '@fontsource/jetbrains-mono/latin-700.css';
+
+/* 한국어 — Noto Sans KR. **글자 범위로 쪼갠 판**을 쓴다(2026-11-25).
+   전에는 korean-400 · korean-700 을 통째로(각 540KB) 받았다 — 화면에 쓰지도 않는
+   한자 영역까지. 400.css/700.css 는 같은 글꼴을 120여 조각으로 나눠 unicode-range
+   를 붙여 두어, 브라우저가 **화면에 나온 글자가 든 조각만** 받는다(구글 폰트가
+   한글을 내주는 방식과 같다). 밖(테일스케일)에서 처음 열 때 가장 크게 준다. */
+@import '@fontsource/noto-sans-kr/400.css';
+@import '@fontsource/noto-sans-kr/700.css';

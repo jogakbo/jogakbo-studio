@@ -1,0 +1,7 @@
+# 조각보 스튜디오 실행에 필요한 Python 패키지 (Python 3.11 이상). install.ps1 이 .venv 에 설치한다.
+psutil>=5.9
+requests>=2.31
+pymupdf>=1.24      # 사랑방·위키의 PDF 읽기 (import fitz)
+pyyaml>=6.0        # 위키 문서 앞머리
+numpy>=1.26        # 위키 의미 검색
+cryptography>=42   # ChatGPT 플랜 연결

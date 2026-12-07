@@ -1,0 +1,67 @@
+{
+  "name": "jogakbo-studio",
+  "version": "1.1.0",
+  "description": "조각보 스튜디오 - 멀티에이전트 오케스트레이션 플랫폼",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "electron": "NODE_ENV=development electron .",
+    "electron:build": "npm run build && electron-builder",
+    "generate-sprites": "node scripts/generate-sprites.mjs",
+    "init-v1": "node scripts/init-v1.mjs",
+    "check-math": "node scripts/check-wiki-math.mjs",
+    "bundle-manifests": "node scripts/bundle-furniture-manifests.mjs",
+    "predev": "npm run bundle-manifests",
+    "prebuild": "npm run bundle-manifests"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/noto-sans-kr": "^5.3.0",
+    "katex": "^0.16.11",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0",
+    "react-router-dom": "^6.26.0"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^1.0.0",
+    "@types/katex": "^0.16.7",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "autoprefixer": "^10.4.0",
+    "electron": "^28.0.0",
+    "electron-builder": "^24.0.0",
+    "postcss": "^8.4.0",
+    "tailwindcss": "^3.4.0",
+    "typescript": "^5.5.0",
+    "vite": "^5.4.0"
+  },
+  "build": {
+    "appId": "dev.jogakbo.studio",
+    "productName": "조각보 스튜디오",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "public/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "public/icon.png"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "public/icon.icns"
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  }
+}

@@ -1,0 +1,100 @@
+﻿param([switch]$NoOllama, [switch]$NoShortcut, [switch]$NoStart, [switch]$Yes, [int]$Port = 9000)
+# 조각보 스튜디오 설치 (Windows). 이 폴더 안에만 설치한다(.venv). 관리자 권한은 필요 없다.
+#   1 Python 3.11+ 확인(없으면 winget 으로 설치할지 묻는다)  2 .venv 와 패키지
+#   3 화면 파일 확인  4 Ollama(로컬 모델) 확인·설치 여부  5 바탕화면 바로 가기  6 켜기
+# 모델 받기·호칭·클라우드 연결은 처음 켰을 때 뜨는 '처음 설정' 창에서 한다.
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $here
+
+function Step($n, $m) { Write-Host ''; Write-Host "[$n/6] $m" -ForegroundColor Cyan }
+function Ask($q) {
+    if ($Yes) { return $true }
+    $a = Read-Host "  $q (Y/n)"
+    return ($a -eq '' -or $a -match '^[yY]')
+}
+function Test-Py($exe, [string[]]$pre) {
+    try {
+        $v = & $exe @pre -c 'import sys; print(int(sys.version_info >= (3, 11)))' 2>$null
+        return ($LASTEXITCODE -eq 0 -and "$v".Trim() -eq '1')
+    } catch { return $false }
+}
+function Find-Py {
+    foreach ($c in @(@('py', '-3.12'), @('py', '-3.11'), @('python'))) {
+        $exe = $c[0]; $pre = @($c | Select-Object -Skip 1)
+        if (Get-Command $exe -ErrorAction SilentlyContinue) { if (Test-Py $exe $pre) { return ,([string[]](@($exe) + $pre)) } }
+    }
+    foreach ($p in @("$env:LOCALAPPDATA\Programs\Python\Python312\python.exe", "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe")) {
+        if ((Test-Path $p) -and (Test-Py $p @())) { return ,([string[]]@($p)) }
+    }
+    return $null
+}
+
+Write-Host '조각보 스튜디오 설치' -ForegroundColor Cyan
+Write-Host "  설치 위치: $here"
+
+Step 1 'Python 3.11 이상'
+$py = Find-Py
+if (-not $py) {
+    if ((Get-Command winget -ErrorAction SilentlyContinue) -and (Ask 'Python 3.11 이 없습니다. winget 으로 설치할까요?')) {
+        winget install -e --id Python.Python.3.11 --scope user --silent --accept-package-agreements --accept-source-agreements
+        $py = Find-Py
+    }
+    if (-not $py) {
+        Write-Host '  Python 3.11 이상을 https://www.python.org/downloads/ 에서 설치한 뒤 다시 실행해 주세요.' -ForegroundColor Yellow
+        exit 1
+    }
+}
+$pyExe = $py[0]; $pyPre = @($py | Select-Object -Skip 1)
+Write-Host "  찾음: $($py -join ' ')"
+
+Step 2 '실행 환경(.venv)과 패키지'
+$venvPy = Join-Path $here '.venv\Scripts\python.exe'
+if (-not (Test-Path $venvPy)) { & $pyExe @pyPre -m venv (Join-Path $here '.venv'); if ($LASTEXITCODE) { throw 'venv 를 만들지 못했습니다' } }
+& $venvPy -m pip install --upgrade pip --quiet --disable-pip-version-check
+& $venvPy -m pip install -r (Join-Path $here 'requirements.txt') --quiet --disable-pip-version-check
+if ($LASTEXITCODE) { throw '패키지를 설치하지 못했습니다. 인터넷 연결을 확인해 주세요.' }
+Write-Host '  설치했습니다.'
+
+Step 3 '화면 파일'
+if (-not (Test-Path (Join-Path $here 'virtual-office\dist\index.html'))) {
+    if (Get-Command npm -ErrorAction SilentlyContinue) {
+        Push-Location (Join-Path $here 'virtual-office'); npm ci; npm run build; Pop-Location
+    } else {
+        Write-Host '  화면 파일(virtual-office\dist)이 없습니다. 설치판 zip 을 다시 받거나 Node.js 로 빌드해 주세요.' -ForegroundColor Yellow
+        exit 1
+    }
+}
+Write-Host '  있습니다.'
+
+Step 4 '로컬 모델(Ollama) - 선택'
+$ollama = (Get-Command ollama -ErrorAction SilentlyContinue) -or (Test-Path "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe")
+if ($ollama) {
+    Write-Host '  설치돼 있습니다. 모델은 처음 설정 창에서 받습니다.'
+} elseif (-not $NoOllama -and (Get-Command winget -ErrorAction SilentlyContinue) -and
+          (Ask 'Ollama(무료, 내 PC 에서 모델을 돌리는 프로그램)가 없습니다. 설치할까요? 없으면 API 키나 구독을 연결해 씁니다')) {
+    winget install -e --id Ollama.Ollama --silent --accept-package-agreements --accept-source-agreements
+} else {
+    Write-Host '  건너뜁니다. 나중에 https://ollama.com 에서 설치할 수 있습니다.'
+}
+
+Step 5 '바탕화면 바로 가기'
+if (-not $NoShortcut) {
+    $ws = New-Object -ComObject WScript.Shell
+    $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) '조각보.lnk'))
+    $lnk.TargetPath = 'powershell.exe'
+    $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$here\jogakbo.ps1`" start -Port $Port"
+    $lnk.WorkingDirectory = $here
+    $lnk.Description = '조각보 스튜디오 켜기'
+    $lnk.Save()
+    Write-Host '  바탕화면에 "조각보"를 만들었습니다.'
+} else { Write-Host '  건너뜁니다.' }
+
+Step 6 '켜기'
+if ($NoStart) {
+    Write-Host "  나중에 켜려면: powershell -ExecutionPolicy Bypass -File `"$here\jogakbo.ps1`" start"
+} else {
+    & (Join-Path $here 'jogakbo.ps1') start -Port $Port
+}
+Write-Host ''
+Write-Host '설치를 마쳤습니다. 처음 켜면 "처음 설정" 창이 무엇이 준비됐는지 보여 줍니다.' -ForegroundColor Green
