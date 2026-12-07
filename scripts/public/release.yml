@@ -6,6 +6,9 @@ on:
     tags: ["v*"]
 permissions:
   contents: write
+env:
+  PYTHONUTF8: "1"          # 윈도 러너 콘솔이 cp1252 라 한글 출력에서 스크립트가 죽었다(v0.1.0 첫 실행)
+  PYTHONIOENCODING: utf-8
 jobs:
   bundle:
     runs-on: windows-latest
