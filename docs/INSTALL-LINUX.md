@@ -8,7 +8,7 @@
 | **A. 설치 스크립트** | 리눅스 PC·WSL 에서 바로 | Python 3.11 이상 |
 | **B. Docker** | 서버에 두거나, PC 를 깨끗이 두고 싶을 때 | Docker (Compose 포함) |
 
-확인한 곳(12-08): Ubuntu 24.04(Python 3.12), Docker Desktop(WSL2), python:3.11-slim. 시험 111개가 리눅스에서도 통과합니다.
+확인한 곳: Ubuntu 24.04 컨테이너(Python 3.12), Docker Desktop(WSL2), python:3.11-slim, GitHub 우분투 26.04 서버. 시험 111개가 리눅스에서도 통과합니다.
 
 ## A. 설치 스크립트
 
@@ -69,4 +69,5 @@ docker compose up -d       # 처음에는 화면 빌드까지 몇 분 걸립니�
 
 Ubuntu 24.04 처럼 AppArmor 가 사용자 이름공간을 막는 시스템에서는 bubblewrap 이 있어도 격리를 만들지 못합니다.
 그때 조각보는 격리 없이 코드를 돌리지 않고 멈춥니다(나머지 기능은 그대로). 설치 스크립트 5단계가 이것을 미리 알려 줍니다.
-그런 PC 에서 Docker 안의 격리가 되는지는 아직 확인하지 못했습니다(확인한 Docker 는 WSL2 커널).
+Ubuntu 26.04(이 제한이 켜진 GitHub 시험 서버)에서는 배포판이 bubblewrap 에 예외를 주어 격리가 됩니다(12-09 확인).
+24.04 실제 PC 와, 그런 PC 에서 Docker 안의 격리는 아직 확인하지 못했습니다.
