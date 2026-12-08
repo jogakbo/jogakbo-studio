@@ -37,7 +37,7 @@
 
 | | |
 |---|---|
-| OS | Windows 10 이상 (배치 스크립트 기준) |
+| OS | Windows 10 이상 (기본). 리눅스·WSL·Docker 도 됩니다 — [docs/INSTALL-LINUX.md](docs/INSTALL-LINUX.md) |
 | Python | 3.11 이상 |
 | Node.js | 18 이상 (소스에서 화면을 빌드할 때만. 설치판에는 필요 없음) |
 | [Ollama](https://ollama.com) | 로컬 폴백 두뇌. `ollama pull qwen2.5:7b` |
@@ -59,6 +59,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 Python 확인 → 폴더 안 `.venv` 와 패키지 → Ollama(선택) → 바탕화면 바로 가기 → 켜기 순서입니다.
 처음 켜면 **처음 설정** 창이 모델·위키·보보 준비 상태를 보여 줍니다. 자세한 것은 [docs/INSTALL.md](docs/INSTALL.md).
+
+리눅스·WSL 은 `bash install.sh`, Docker 는 `docker compose up -d` 입니다. [docs/INSTALL-LINUX.md](docs/INSTALL-LINUX.md)
 
 ## 실행 (소스에서)
 

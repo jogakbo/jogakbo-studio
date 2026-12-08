@@ -114,11 +114,15 @@ class Box:
             # 11-27 OS 격리: AppContainer + Job(sandbox_win.py). 작업 폴더 밖 읽기·쓰기, 네트워크, 레지스트리가
             # 지시가 아니라 운영체제에서 막힌다. 격리 준비가 실패하면 **격리 없이 돌리지 않는다**(닫힌 채 실패).
             # 끄는 스위치는 환경 변수 MT_CODETASK_SANDBOX=off 하나.
-            from . import sandbox_win
-            argv[0] = str(sandbox_win.python_exe())
+            # 12-08 리눅스: 같은 모양의 sandbox_linux(bubblewrap)를 쓴다.
+            if sys.platform == "win32":
+                from . import sandbox_win as sandbox
+            else:
+                from . import sandbox_linux as sandbox
+            argv[0] = str(sandbox.python_exe())
             try:
-                code, out, err = sandbox_win.run(argv, self.root, RUN_TIMEOUT, {"NO_PROXY": "*"})
-            except sandbox_win.SandboxError as exc:
+                code, out, err = sandbox.run(argv, self.root, RUN_TIMEOUT, {"NO_PROXY": "*"})
+            except sandbox.SandboxError as exc:
                 return f"[실행기 오류] 격리 실행을 준비하지 못해 실행하지 않았다: {exc}"
             if code is None:
                 return f"시간 초과({RUN_TIMEOUT}초) — 무한 반복이나 너무 무거운 작업인지 보세요" + self._report_gone(snap)

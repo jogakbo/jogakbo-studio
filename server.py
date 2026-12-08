@@ -799,6 +799,10 @@ PORT = int(os.environ.get("API_PORT", 9000))
 # 있었다는 뜻이다. 이 PC 에서만 쓰므로 루프백에 고정한다. 바깥에 열어야 할 일이
 # 생기면 그때는 바인드만 바꿀 게 아니라 인증부터 붙여야 한다.
 BIND_HOST = "127.0.0.1"
+# 12-08 Docker: 컨테이너 안에서는 0.0.0.0 이어야 포트 연결이 닿는다. 그때도 바깥 노출은 compose 의
+# "127.0.0.1:9000:9000" 이 이 PC 로 묶는다 — 이 변수는 Dockerfile 만 쓴다.
+if os.environ.get("MT_BIND_HOST"):
+    BIND_HOST = os.environ["MT_BIND_HOST"].strip()
 
 # 빌드된 화면. 있으면 이 서버가 같이 내보낸다(없으면 API 전용으로 동작).
 UI_DIR = ROOT / "virtual-office" / "dist"
@@ -3887,7 +3891,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     server = ThreadingHTTPServer((BIND_HOST, PORT), Handler)
     print(f"[server] 조각보 API 서버 시작 → http://localhost:{PORT}/api/health")
-    print(f"[server] 바인드 {BIND_HOST}:{PORT} (이 PC 전용)")
+    print(f"[server] 바인드 {BIND_HOST}:{PORT} " + ("(이 PC 전용)" if BIND_HOST.startswith("127.") else "(컨테이너 안 - 바깥 노출은 포트 연결이 정한다)"))
     print(f"[server] 에이전트 {len(_load_all_agents())}명 로드됨")
     # GPU 과열 감시(11-26) — 15초마다 온도를 재고, 위험하면 보보 DM + PC 종료 결재를 올린다.
     try:

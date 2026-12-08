@@ -1,0 +1,19 @@
+# 조각보 스튜디오 (리눅스 컨테이너).   docker compose up -d   → http://127.0.0.1:9000
+# 서버에는 로그인이 없다. 그래서 포트는 이 PC(127.0.0.1)에만 연다 — 바깥에 열려면 인증부터 붙여야 한다.
+services:
+  studio:
+    build: .
+    image: jogakbo-studio:local
+    ports:
+      - "127.0.0.1:${JOGAKBO_PORT:-9000}:9000"   # 다른 포트: JOGAKBO_PORT=9100 docker compose up -d
+    volumes:
+      - jogakbo-data:/data            # 에이전트·대화·할 일·설정(.env). 이미지를 새로 받아도 남는다
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # 리눅스 Docker 에서도 PC 의 Ollama 에 닿게(Docker Desktop 은 원래 된다)
+    restart: unless-stopped
+    # 로컬 모델 없이 API 키·구독만 쓸 때:
+    # environment:
+    #   MT_OLLAMA: "off"
+
+volumes:
+  jogakbo-data:

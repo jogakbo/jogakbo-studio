@@ -19,7 +19,8 @@ import make_bundle  # noqa: E402
 
 KEEP_ANYWAY = ("tests/",)
 # 공개본에만 있는 파일(릴리스 작업). 원본은 scripts/public/ 아래에 둔다
-EXTRA = {"scripts/public/release.yml": ".github/workflows/release.yml"}
+EXTRA = {"scripts/public/release.yml": ".github/workflows/release.yml",
+         "scripts/public/test.yml": ".github/workflows/test.yml"}   # 12-08 우분투 시험·Docker
 
 PATTERNS = {
     "API 키": r"(sk-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|xai-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",

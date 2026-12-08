@@ -24,8 +24,13 @@ class Base(unittest.TestCase):
         self._saved = (sb.STORE, sb.ROOMS, sb.AGENTS)
         sb.STORE, sb.ROOMS, sb.AGENTS = d, d / "rooms", d / "agents.json"
         sb.ROOMS.mkdir(parents=True, exist_ok=True)
+        # 기본 에이전트의 첫 모델은 이 PC 에 무엇이 도는지(라우터·Ollama)로 정해진다. 시험은 그것과 상관없게
+        # 기본값(클라우드)으로 고정한다 — Docker 에서 PC 의 Ollama 가 보여 '로컬'이 되며 깨졌다(12-08)
+        self._first = sb._first_model  # noqa: SLF001
+        sb._first_model = lambda a: {}  # noqa: SLF001
 
     def tearDown(self):
+        sb._first_model = self._first  # noqa: SLF001
         sb.STORE, sb.ROOMS, sb.AGENTS = self._saved
         self.tmp.cleanup()
 

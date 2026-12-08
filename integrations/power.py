@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -90,6 +91,8 @@ def shed_gpu_load() -> list[str]:
 
 
 def shutdown(args: dict) -> str:
+    if sys.platform != "win32":
+        return "PC 종료는 Windows 에서만 합니다(리눅스·Docker 에서는 직접 끄세요)."
     """결재 승인 시: GPU 일 정리 → 2분 뒤 PC 종료."""
     g = read()
     done = shed_gpu_load()
@@ -102,6 +105,8 @@ def shutdown(args: dict) -> str:
 
 
 def shutdown_cancel(_args: dict) -> str:
+    if sys.platform != "win32":
+        return "PC 종료는 Windows 에서만 합니다."
     r = subprocess.run(["shutdown", "/a"], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return "종료 예약을 취소했습니다." if r.returncode == 0 else "취소할 종료 예약이 없습니다."
