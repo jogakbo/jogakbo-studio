@@ -82,6 +82,8 @@ shared_memory/_archive/
 # 비공개 위키의 본문이 들어 있다. 과제와 채점기만 올린다.
 evals/cache/
 evals/results/
+# 모델 놀이터 원자료 — 비공개(D32). 공개는 연구 글의 요약까지
+reports/playground/
 
 # 설치판
 .venv/

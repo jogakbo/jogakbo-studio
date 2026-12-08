@@ -21,6 +21,16 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m unittest discover tests -v
+      - name: 격리 여부 알림 (로그인 없이 보이게)
+        run: |
+          os="$(lsb_release -ds)"; aa="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 없음)"
+          if bwrap --ro-bind / / --unshare-all --die-with-parent true 2>/dev/null; then
+            echo "::notice title=격리::bubblewrap 격리 됨 — $os, AppArmor 제한 $aa"
+          else
+            echo "::warning title=격리::bubblewrap 격리 안 됨 — $os, AppArmor 제한 $aa"
+          fi
+          r="$(python -m unittest tests.test_sandbox_linux 2>&1 | tail -1)"
+          echo "::notice title=격리 시험::$r"
   docker:
     runs-on: ubuntu-latest
     steps:
