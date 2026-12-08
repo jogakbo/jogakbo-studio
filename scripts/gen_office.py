@@ -4,7 +4,11 @@
   floors/floor_1..5.png   16x16 회색조(방 색을 곱해 입힌다): 1 장판 큰 칸, 2 장판, 3 마루, 4 장판(굵은 이음), 5 박석 마당
   carpets/carpet_0..2.png 64x64 회색조, 교차점 4비트 조각 4x4: 0 화문석, 1 돗자리, 2 조각보
   furniture/*/*.png       서안·서가·족자·병풍·부채·난초·대나무·매화·소나무·청사초롱·옹기·소반·보료·방석 …
-컴퓨터(PC)는 그대로 둔다. 모두 이 스크립트로 그린다 — 남의 그림을 가져오지 않는다.
+  floors/floor_0,6..8.png  쓰지 않는 바닥(흙바닥·우물마루·전돌·마사토) — 자리만 채운다
+  walls/wall_0.png        64x128, 16x32 조각 16개: 창호지 벽(띠살·머름)과 기와 얹은 윗면
+  furniture/PC/*.png      컴퓨터 자리: 서안 위 독서대·책·등잔·붓(켜짐 = 등잔불 세 칸)
+바닥 가구는 발치 그림자, 벽 장식은 그늘, 청사초롱과 등잔은 불빛 무리를 반투명으로 얹는다.
+모두 이 스크립트로 그린다 — 남의 그림을 가져오지 않는다.
 """
 from __future__ import annotations
 
@@ -51,6 +55,9 @@ PINE = hexc("#2e5b3e")
 PLUM = hexc("#f2a7b8")
 BAMBOO = hexc("#7fa64a")
 STRAW = hexc("#c9a35d")
+SHADOW = hexc("#2a1c12")
+LAMP = hexc("#ffcf7a")
+GIWA = hexc("#6a707b")
 
 
 class C:
@@ -111,9 +118,53 @@ class C:
         im = Image.new("RGBA", (self.w, self.h))
         for y in range(self.h):
             for x in range(self.w):
-                if self.p[y][x] is not None:
-                    im.putpixel((x, y), (*self.p[y][x], 255))
+                v = self.p[y][x]
+                if v is not None:
+                    im.putpixel((x, y), v if len(v) == 4 else (*v, 255))
         return im
+
+    # ── 반투명(그림자·불빛): 테두리(outline)를 친 뒤에 빈 칸에만 얹는다 ──
+    def haze(self, x, y, rgb, a):
+        if 0 <= x < self.w and 0 <= y < self.h and a > 0:
+            cur = self.p[y][x]
+            if cur is None:
+                self.p[y][x] = (*rgb, int(a))
+            elif len(cur) == 4 and cur[3] < a:
+                self.p[y][x] = (*rgb, int(a))
+
+    def floor_shadow(self, rows=3, a=92):
+        """발치 그림자: 그림 폭만 한 납작한 타원을 맨 아래 몇 줄의 빈 칸에 깐다."""
+        xs = [x for y in range(self.h) for x in range(self.w)
+              if self.p[y][x] is not None and len(self.p[y][x]) == 3 and y >= self.h - 8]
+        if not xs:
+            return self
+        x0, x1 = min(xs), max(xs)
+        cx, rx = (x0 + x1) / 2, (x1 - x0) / 2 + 1.5
+        for i in range(rows):
+            y = self.h - 1 - i
+            ry = rows
+            for x in range(self.w):
+                t = ((x - cx) / rx) ** 2 + (i / ry) ** 2
+                if t <= 1:
+                    self.haze(x, y, SHADOW, a * (1 - 0.5 * t))
+        return self
+
+    def drop_shadow(self, a=60):
+        """벽에 건 것: 오른쪽 아래로 한 칸 비치는 그늘."""
+        pts = [(x, y) for y in range(self.h) for x in range(self.w)
+               if self.p[y][x] is not None and len(self.p[y][x]) == 3]
+        for x, y in pts:
+            self.haze(x + 1, y + 1, SHADOW, a)
+        return self
+
+    def glow(self, cx, cy, r, rgb, a):
+        """둥근 불빛 무리."""
+        for y in range(int(cy - r), int(cy + r) + 1):
+            for x in range(int(cx - r), int(cx + r) + 1):
+                d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 / r
+                if d < 1:
+                    self.haze(x, y, rgb, a * (1 - d) ** 1.4)
+        return self
 
 
 # ── 바닥(회색조) ─────────────────────────────────────────────────────────
@@ -451,7 +502,10 @@ def lantern():
     c.rect(5, 22, 10, 23, BRASS)
     for x in (6, 8, 10):
         c.vline(x, 24, 27, HONG)
-    return c.outline()
+    c.rect(6, 16, 9, 19, shade(HONG, 1.45))                # 안에서 비치는 촛불
+    c.rect(7, 17, 8, 18, hexc("#f6c27a"))
+    c.outline()
+    return c.glow(7.5, 17.5, 8, LAMP, 125)                # 초롱 둘레의 불빛
 
 
 def onggi():
@@ -649,6 +703,210 @@ def chair(orient):
     return c.outline()
 
 
+# ── 벽(창호지 벽 + 기와 얹은 윗면) ───────────────────────────────────────
+WALL_EDGE = (48, 40, 36)
+
+
+def wall_sheet() -> Image.Image:
+    """16x32 조각 16개(4x4). 인덱스 = 이웃 벽 비트마스크(N=1 E=2 S=4 W=8).
+    조각은 타일보다 16px 위로 솟는다. 남쪽이 벽이 아니면 아래 23줄이 보이는 벽면이고,
+    남쪽도 벽이면 위에서 내려다본 윗면(기와)만 보인다. 방 색(wallColor)을 곱해 입힌다."""
+    sheet = Image.new("RGB", (64, 128))
+    for m in range(16):
+        n, e, s, w = bool(m & 1), bool(m & 2), bool(m & 4), bool(m & 8)
+        c = C(16, 32)
+        for y in range(32):
+            for x in range(16):
+                face = not s and y >= 8
+                edge = (y == 0 and not n) or (x == 0 and not w) or (x == 15 and not e) or (face and y == 31)
+                if edge:
+                    c.px(x, y, WALL_EDGE)
+                elif face:
+                    c.px(x, y, _wall_face(x, y - 8, w))
+                else:
+                    c.px(x, y, _wall_cap(x, y, eave=not s and y == 7))
+        sheet.paste(c.img().convert("RGB"), ((m % 4) * 16, (m // 4) * 32))
+    return sheet
+
+
+def _wall_cap(x, y, eave=False):
+    """기와: 수키와 골이 4칸마다, 네 줄마다 겹친 턱. 벽면 바로 위 줄은 수막새가 늘어선 처마 끝."""
+    if eave:
+        return (196, 190, 178) if x % 4 in (1, 2) else (52, 50, 54)
+    k = x % 4
+    v = {0: 0.78, 1: 1.18, 2: 1.32, 3: 0.92}[k]
+    if y % 4 == 0:
+        v *= 0.82
+    return shade(GIWA, v) if v < 1 else shade(GIWA, 1 + (v - 1) * 0.6)
+
+
+def _wall_face(x, d, has_w):
+    """벽면 23줄(d=0..22): 처마 그늘, 상인방, 띠살 창호, 중인방, 머름, 하인방.
+    조각마다 왼쪽 끝(x=0)에 문설주를 세워 16px 짜리 창호가 줄지어 선다."""
+    beam, beam_l, beam_d = (128, 86, 52), (156, 110, 68), (92, 60, 36)
+    hanji, hanji_d = (248, 242, 228), (232, 224, 204)
+    bar = (176, 136, 92)
+    if d == 0:
+        return (70, 58, 50)                                  # 처마 그늘
+    if x == 0 and has_w:
+        return beam_d                                        # 문설주
+    if d == 1:
+        return beam_l
+    if d == 2:
+        return beam
+    if 3 <= d <= 13:                                         # 창호: 한지에 띠살
+        if x in (1, 15) or d in (3, 13):
+            return beam
+        if d in (5, 6, 10, 11) or x % 3 == 2:
+            return bar
+        return hanji if (x + d) % 7 else hanji_d
+    if d == 14:
+        return beam_l
+    if d == 15:
+        return beam
+    if 16 <= d <= 20:                                        # 머름: 머름동자로 나눈 널
+        if x in (1, 8, 15) or d in (16, 20):
+            return beam
+        return (172, 128, 84) if d != 17 else (190, 146, 100)
+    if d == 21:
+        return beam_d                                        # 하인방
+    return (70, 48, 30)
+
+
+# ── 컴퓨터 자리: 서안 위 문방구(독서대·책·등잔·붓) ────────────────────────
+# 책상 스프라이트와 바닥 행이 같다. 상판은 y 12~19, 그 위로 솟는다.
+def _brush_rest(c):
+    c.hline(2, 9, 18, WOOD_D)                               # 필가
+    c.px(2, 17, WOOD_D); c.px(9, 17, WOOD_D)
+    c.hline(3, 8, 17, hexc("#d8c9a6"))                      # 붓대
+    c.px(8, 17, INK); c.px(9, 16, INK)                      # 붓 끝
+
+
+def _lamp(c, flame):
+    c.vline(13, 10, 18, WOOD_D)                             # 등잔대
+    c.hline(12, 14, 18, WOOD_D)
+    c.hline(11, 15, 9, shade(PORC, 0.92))                   # 등잔(백자 접시)
+    c.hline(12, 14, 10, shade(PORC, 0.75))
+    if flame is not None:
+        for x, y, col in flame:
+            c.px(x, y, col)
+
+
+FLAMES = [
+    [(13, 8, LAMP), (13, 7, hexc("#ffe9b0")), (13, 6, hexc("#f5a64a"))],
+    [(13, 8, LAMP), (13, 7, hexc("#ffe9b0")), (12, 6, hexc("#f5a64a")), (13, 5, hexc("#f08a3a"))],
+    [(13, 8, LAMP), (14, 7, hexc("#ffe9b0")), (13, 7, LAMP), (14, 6, hexc("#f5a64a"))],
+]
+
+
+def pc_front(state):
+    """독서대에 펼친 책과 등잔. 켜짐 = 책이 펼쳐지고 등잔불이 일렁임(세 칸), 꺼짐 = 덮은 책·꺼진 등잔."""
+    c = C(16, 32)
+    for i, y in enumerate(range(6, 16)):                    # 비스듬한 독서대 판
+        c.hline(1 + (1 if i < 3 else 0), 10 - (1 if i < 3 else 0), y, WOOD if i % 3 else WOOD_L)
+    c.vline(2, 16, 18, WOOD_D); c.vline(9, 16, 18, WOOD_D)  # 다리
+    c.hline(2, 9, 16, WOOD)
+    if state == "off":
+        c.rect(2, 9, 9, 15, JJOK)                           # 덮은 책(쪽빛 표지, 흰 제첨)
+        c.hline(2, 9, 9, JJOK_L)
+        c.rect(7, 10, 8, 14, HANJI)
+        for y in (10, 12, 14):
+            c.px(2, y, HANJI)                               # 오침 실
+        flame = None
+    else:
+        c.rect(2, 7, 9, 14, HANJI)                          # 펼친 책
+        c.vline(5, 7, 14, HANJI_D); c.vline(6, 7, 14, shade(HANJI_D, 0.85))
+        for y in (8, 10, 12):
+            c.hline(3, 4, y, INK); c.px(8, y, INK); c.px(7, y + 1, INK)
+        c.px(3, 13, HONG)                                   # 붉은 권점
+        flame = FLAMES[{"on1": 0, "on2": 1, "on3": 2}[state]]
+    _lamp(c, flame)
+    _brush_rest(c)
+    c.outline()
+    if flame is not None:
+        c.glow(13, 7, 4.5, LAMP, 120)
+    return c
+
+
+def pc_back():
+    c = C(16, 32)
+    for i, y in enumerate(range(6, 16)):                    # 독서대 뒷판과 받침살
+        c.hline(2, 9, y, WOOD_D if i % 4 == 0 else WOOD)
+    c.vline(4, 6, 18, WOOD_D); c.vline(7, 6, 18, WOOD_D)
+    c.hline(2, 9, 6, HANJI)                                 # 책 윗머리
+    _lamp(c, FLAMES[0])
+    c.hline(2, 9, 18, WOOD_D)
+    c.outline()
+    c.glow(13, 7, 4.5, LAMP, 110)
+    return c
+
+
+def pc_side():
+    c = C(16, 32)
+    for i, y in enumerate(range(6, 16)):                    # 옆에서 본 비스듬한 판
+        c.hline(3 + i // 2, 5 + i // 2, y, WOOD)
+    c.vline(4, 6, 14, HANJI)                                # 책 두께
+    c.vline(9, 14, 18, WOOD_D); c.vline(3, 15, 18, WOOD_D)
+    c.hline(3, 9, 16, WOOD)
+    _lamp(c, FLAMES[0])
+    c.outline()
+    c.glow(13, 7, 4.5, LAMP, 110)
+    return c
+
+
+def floor_plain():
+    """흙바닥(회벽 마감): 고른 바탕에 잔 얼룩."""
+    c = C(16, 16)
+    r = random.Random(11)
+    for y in range(16):
+        for x in range(16):
+            c.px(x, y, gray(222 + r.randint(-8, 6)))
+    return c
+
+
+def floor_daecheong():
+    """대청마루: 짧은 널을 우물 정(井) 자로 끼운 우물마루."""
+    c = C(16, 16)
+    r = random.Random(13)
+    for y in range(16):
+        for x in range(16):
+            c.px(x, y, gray(214 + r.randint(-5, 5)))
+    c.vline(0, 0, 15, gray(168)); c.vline(1, 0, 15, gray(236))      # 장귀틀
+    for y in (0, 5, 10):
+        c.hline(2, 15, y, gray(184))
+    for x in range(2, 16):
+        if (x * 7) % 11 < 2:
+            c.px(x, 2, gray(198)); c.px(x, 7, gray(198)); c.px(x, 13, gray(198))
+    return c
+
+
+def floor_jeondol():
+    """전돌: 네모 벽돌을 반씩 엇갈려 깐 바닥."""
+    c = C(16, 16)
+    for y in range(16):
+        for x in range(16):
+            c.px(x, y, gray(200))
+    for row, y0 in enumerate((0, 8)):
+        c.hline(0, 15, y0, gray(150))
+        c.hline(0, 15, y0 + 1, gray(222))
+        for x in ((0, 8) if row == 0 else (4, 12)):
+            c.vline(x, y0, y0 + 7, gray(150))
+    return c
+
+
+def floor_gravel():
+    """마사토 마당: 잔돌."""
+    c = C(16, 16)
+    r = random.Random(17)
+    for y in range(16):
+        for x in range(16):
+            c.px(x, y, gray(206 + r.randint(-10, 10)))
+    for _ in range(14):
+        x, y = r.randrange(16), r.randrange(16)
+        c.px(x, y, gray(160)); c.px((x + 1) % 16, y, gray(236))
+    return c
+
+
 FURNITURE = {
     "DESK/DESK_FRONT": desk_front, "DESK/DESK_SIDE": desk_side,
     "BOOKSHELF/BOOKSHELF": bookshelf, "DOUBLE_BOOKSHELF/DOUBLE_BOOKSHELF": double_bookshelf,
@@ -668,10 +926,20 @@ FURNITURE = {
     "CUSHIONED_BENCH/CUSHIONED_BENCH": lambda: cushion(JJOK, "back"), "WOODEN_BENCH/WOODEN_BENCH": stool,
     "WOODEN_CHAIR/WOODEN_CHAIR_BACK": lambda: chair("back"), "WOODEN_CHAIR/WOODEN_CHAIR_FRONT": lambda: chair("front"),
     "WOODEN_CHAIR/WOODEN_CHAIR_SIDE": lambda: chair("side"),
+    "PC/PC_FRONT_ON_1": lambda: pc_front("on1"), "PC/PC_FRONT_ON_2": lambda: pc_front("on2"),
+    "PC/PC_FRONT_ON_3": lambda: pc_front("on3"), "PC/PC_FRONT_OFF": lambda: pc_front("off"),
+    "PC/PC_BACK": pc_back, "PC/PC_SIDE": pc_side,
 }
 
-FLOORS = {1: lambda: floor_jangpan(1, big=True), 2: lambda: floor_jangpan(1), 3: floor_maru,
-          4: lambda: floor_jangpan(2), 5: floor_baksuk}
+# 바닥에 놓인 것은 발치 그림자, 벽에 건 것은 오른쪽 아래 그늘을 얹는다(테두리 뒤, 빈 칸에만).
+FLOOR_SHADOW = {"DESK", "COFFEE_TABLE", "SMALL_TABLE", "TABLE_FRONT", "SOFA", "CUSHIONED_CHAIR",
+                "CUSHIONED_BENCH", "WOODEN_BENCH", "WOODEN_CHAIR", "PLANT", "PLANT_2", "CACTUS",
+                "LARGE_PLANT", "POT", "BIN"}
+WALL_SHADOW = {"BOOKSHELF", "DOUBLE_BOOKSHELF", "LARGE_PAINTING", "SMALL_PAINTING", "SMALL_PAINTING_2",
+               "CLOCK", "WHITEBOARD"}
+
+FLOORS = {0: floor_plain, 1: lambda: floor_jangpan(1, big=True), 2: lambda: floor_jangpan(1), 3: floor_maru,
+          4: lambda: floor_jangpan(2), 5: floor_baksuk, 6: floor_daecheong, 7: floor_jeondol, 8: floor_gravel}
 
 
 def main() -> int:
@@ -689,20 +957,30 @@ def main() -> int:
         out.append(im)
     for key, fn in FURNITURE.items():
         path = OFFICE / "furniture" / f"{key}.png"
-        im = fn().img()
+        c = fn()
+        group = key.split("/")[0]
+        if group in FLOOR_SHADOW:
+            c.floor_shadow()
+        elif group in WALL_SHADOW:
+            c.drop_shadow()
+        im = c.img()
         old = Image.open(path).size
         assert im.size == old, (key, im.size, old)     # 크기가 달라지면 배치가 어긋난다
         im.save(path)
         out.append(im)
-    print(f"바닥 {len(FLOORS)}, 깔개 3, 가구 {len(FURNITURE)}")
+    wall = wall_sheet()
+    assert wall.size == Image.open(OFFICE / "walls" / "wall_0.png").size
+    wall.save(OFFICE / "walls" / "wall_0.png")
+    out.append(wall)
+    print(f"바닥 {len(FLOORS)}, 깔개 3, 가구 {len(FURNITURE)}, 벽 16조각")
     if a.preview:
         W = sum(i.width + 4 for i in out)
-        sheet = Image.new("RGBA", (W, 64), (60, 70, 60, 255))
+        sheet = Image.new("RGBA", (W, 128), (60, 70, 60, 255))
         x = 0
         for im in out:
-            sheet.paste(im, (x, 0), im)
+            sheet.paste(im, (x, 0), im.convert("RGBA"))
             x += im.width + 4
-        sheet.resize((W * 3, 64 * 3), Image.NEAREST).save(a.preview)
+        sheet.resize((W * 3, 128 * 3), Image.NEAREST).save(a.preview)
     return 0
 
 

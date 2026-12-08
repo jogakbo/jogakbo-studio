@@ -16,11 +16,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOP = "jogakbo-studio"
 # 이 PC 전용(경로·작업 스케줄러·감시견)이거나, 비공개 위키 본문·평가 결과가 든 것
-EXCLUDE_PREFIX = ("reports/", "evals/", "preprocessing/", "bridge/extension/", "tests/", ".claude/", ".github/")
+EXCLUDE_PREFIX = ("reports/", "evals/", "preprocessing/", "bridge/extension/", "tests/", ".claude/", ".github/",
+                  "scripts/systemd/")   # 옛 명테크 WSL 서비스 단위(이 PC 의 WSL 경로)
 EXCLUDE_FILE = {"kb_eval_baseline.json", "experiments.json", "project-log-history.md", "scripts/eval_questions.json",
                 "START.bat", "RESTART.bat", "STOP.bat", "STATUS.bat", "AUTOSTART.bat", "REMOTE.bat",
                 "CONNECT_AI_BENCHMARK.md",
-                "scripts/playground/run-cloud.cmd", "scripts/playground/register-cloud-test.ps1"}   # 이 PC 의 경로·예약
+                "scripts/playground/run-cloud.cmd", "scripts/playground/register-cloud-test.ps1",   # 이 PC 의 경로·예약
+                "scripts/install_services.sh"}                       # 위 systemd 단위를 까는 스크립트
 
 
 def tracked() -> list[str]:

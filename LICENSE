@@ -22,9 +22,8 @@ SOFTWARE.
 
 ---
 
-이 저장소에 포함된 오피스 픽셀 아트는 위 MIT 라이선스의 적용을 받지 않으며,
-각자의 조건을 따릅니다. 자세한 내용은
-virtual-office/public/assets/office/ATTRIBUTION.md 를 보세요.
-
-  - 가구 · 바닥 · 벽 · 카펫 : pixel-agents (MIT, Copyright (c) 2026 Pablo De Lucca)
-  - 캐릭터                  : JIK-A-4, MetroCity Free Topdown Character Pack (CC0 1.0)
+이 저장소의 오피스 픽셀 아트(캐릭터 · 가구 · 바닥 · 벽 · 깔개)는 2026-12-09부터
+모두 scripts/gen_characters.py · scripts/gen_office.py 가 코드로 그린 것이며 위 MIT
+라이선스를 따릅니다. 스프라이트 규격은 pixel-agents(MIT, Copyright (c) 2026
+Pablo De Lucca)를 따랐고, 그 기록은
+virtual-office/public/assets/office/ATTRIBUTION.md 에 있습니다.

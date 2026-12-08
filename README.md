@@ -174,7 +174,6 @@ runtime_config.json    공통 두뇌 등 이 PC 의 선택 (git 에 올리지 �
 
 MIT — [LICENSE](LICENSE) 를 보세요.
 
-오피스 픽셀 아트는 직접 그린 것이 아닙니다. 출처와 조건은
-[virtual-office/public/assets/office/ATTRIBUTION.md](virtual-office/public/assets/office/ATTRIBUTION.md)
-에 적어 두었습니다 — 가구·바닥·벽은 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)(MIT),
-캐릭터는 [JIK-A-4 MetroCity](https://jik-a-4.itch.io/metrocity-free-topdown-character-pack)(CC0) 입니다.
+오피스 픽셀 아트(한복 캐릭터 28종, 한옥 사무실)는 `scripts/gen_characters.py`·`scripts/gen_office.py` 가
+코드로 그린 것이고 저장소와 같은 MIT 입니다. 스프라이트 규격은 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)(MIT)를
+따랐습니다 — 자세한 기록은 [virtual-office/public/assets/office/ATTRIBUTION.md](virtual-office/public/assets/office/ATTRIBUTION.md).

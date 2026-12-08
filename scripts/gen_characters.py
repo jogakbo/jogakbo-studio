@@ -3,7 +3,7 @@
 규격은 예전 캐릭터 팩과 같다(렌더러가 그대로 쓴다):
   characters/char_N.png  112x96  16x32 프레임 7개 x 3행(down/up/right)
                          프레임 = 걷기 0·1·2, 타자 3·4, 읽기 5·6. 왼쪽은 오른쪽을 뒤집어 쓴다.
-  avatars/face_N.png     176x176 정면 첫 칸의 머리~가슴(22x22)을 8배로.
+  avatars/face_N.png     176x176 정면 둘째 칸(바로 선 자세)의 머리~가슴(22x22)을 8배로.
   src/office/characters.json  번호·이름·설명(화면의 캐릭터 고르기가 읽는다).
 
 0번(왕: 익선관·곤룡포)은 오케스트레이터 전용이다. 나머지는 누구나 고른다.
@@ -62,6 +62,23 @@ class Canvas:
         for y in range(y0, y1 + 1):
             for x in range(x0, x1 + 1):
                 self.px(x, y, c)
+
+    def vline_(self, x, y0, y1, c):
+        """이미 칠한 칸에만 세로줄을 긋는다(주름·골)."""
+        for y in range(y0, y1 + 1):
+            if self.get(x, y) is not None:
+                self.px(x, y, c)
+
+    def tone_row(self, y, k):
+        """한 줄의 칠한 칸을 모두 k 배로(밑단 그늘)."""
+        if 0 <= y < H:
+            self.p[y] = [shade(c, k) if c is not None else None for c in self.p[y]]
+
+    def bob(self, cut: int):
+        """걸음 사이의 몸 높이: cut 위쪽을 한 칸 내린다(발은 그대로)."""
+        for y in range(cut, 0, -1):
+            self.p[y] = list(self.p[y - 1])
+        self.p[0] = [None] * W
 
     def get(self, x, y):
         return self.p[y][x] if 0 <= x < W and 0 <= y < H else None
@@ -122,12 +139,12 @@ C = [
     dict(name="농부", desc="삿갓과 삼베 바지저고리", hat="satgat", outfit="baji", top="#d8cdb4", lower="#d8cdb4", goreum="#9a8a6a"),
     dict(name="뱃사공", desc="흰 머릿수건과 쪽빛 저고리", hat="sugeon", outfit="baji", top="#3d5a86", lower="#e6dcc6", goreum="#e6dcc6"),
     dict(name="대장장이", desc="머리띠와 밤색 저고리", hat="headband", outfit="baji", top="#7a5236", lower="#5a4a3e", goreum="#3a2f28"),
-    dict(name="의원", desc="탕건과 연두 두루마기", hat="tanggeon", outfit="robe", robe="#9fb88a", belt="#55663f"),
+    dict(name="의원", desc="탕건과 연두 두루마기, 약낭", hat="tanggeon", outfit="robe", robe="#9fb88a", belt="#55663f", prop="pouch", pouch_c="#a33b32"),
     dict(name="화원", desc="복건과 황토빛 도포, 붓", hat="bokgeon", outfit="robe", robe="#d6b77a", belt="#6b4a2a", prop="brush", wide=True),
     dict(name="역관", desc="갓과 보랏빛 두루마기", hat="gat", outfit="robe", robe="#7d6b98", belt="#3a2f4a"),
     dict(name="스님", desc="잿빛 장삼과 붉은 가사", hat="shaved", outfit="robe", robe="#8e8b86", belt="#8e8b86", kasa="#9a3d2c", wide=True),
     dict(name="동자", desc="쌍상투, 색동저고리", hat="dongja", outfit="baji", top="#f0d26a", lower="#e9a2a8", saekdong=True, blush=True),
-    dict(name="소리꾼", desc="갓과 흰 두루마기, 부채", hat="gat", outfit="robe", robe="#f0ebe0", belt="#2f4f7a", prop="fan"),
+    dict(name="소리꾼", desc="갓과 흰 두루마기, 합죽선", hat="gat", outfit="robe", robe="#f0ebe0", belt="#2f4f7a", prop="fan"),
     dict(name="무희", desc="화관, 색동 소매와 다홍 치마", hat="hwagwan", outfit="chima", top="#f0d26a", lower="#c8423a", saekdong=True, goreum="#2e4a78", blush=True),
     dict(name="서리", desc="초립과 잿빛 철릭", hat="chorip", outfit="robe", robe="#6f7d7a", belt="#2a2a2a"),
 ]
@@ -218,11 +235,25 @@ def hats(cv: Canvas, s: dict, d: str, oy: int, hair):
         if hat == "gat" and side:
             for yy, xx in ((10, 7), (12, 7), (14, 8), (16, 9)):
                 cv.px(xx, y + yy, hexc("#3b2f4a"))
+        if hat == "gat":                                    # 말총 갓: 테가 비치고 모자에 윤이 난다
+            for xx in range(2, 14, 2):
+                cv.px(xx, y + 7, hexc("#55505c"))
+            cv.px(6, y + 2, hexc("#6a6474")); cv.px(6, y + 3, hexc("#4a4552"))
+            cv.rect(5, y + 6, 10, y + 6, hexc("#4a3a36") if hat == "gat" else crown)   # 갓끈 매는 띠
+        elif hat in ("chorip", "paeraengi"):                # 짚·대오리 결
+            for xx in range(3, 13, 2):
+                cv.px(xx, y + 7, shade(crown, 0.8))
+            cv.px(6, y + 3, shade(crown, 1.3)); cv.px(6, y + 4, shade(crown, 1.15))
+        elif hat == "beonggeoji":
+            cv.px(5, y + 3, hexc("#4a4552"))
     elif hat == "jeollip":
         cv.rect(4, y + 3, 11, y + 7, BLACK_HAT); cv.rect(5, y + 2, 10, y + 2, BLACK_HAT)
         cv.rect(2, y + 7, 13, y + 8, shade(BLACK_HAT, 1.2))
         cv.px(8, y + 1, RED); cv.px(8, y + 0, GOLD); cv.px(9, y + 0, hexc("#3c6e8a"))   # 상모·공작깃
-        cv.px(6, y + 5, GOLD)
+        cv.px(6, y + 5, GOLD); cv.px(6, y + 4, shade(GOLD, 1.4))
+        cv.px(5, y + 3, hexc("#4a4552"))
+        for xx in range(3, 13, 3):
+            cv.px(xx, y + 8, shade(BLACK_HAT, 1.5))
     elif hat in ("samo", "ikseon"):
         c = BLACK_HAT if hat == "samo" else hexc("#2b2233")
         cv.rect(4, y + 5, 11, y + 8, c)                     # 앞 턱
@@ -240,6 +271,13 @@ def hats(cv: Canvas, s: dict, d: str, oy: int, hair):
             else:
                 cv.rect(3, y + 0, 4, y + 3, c)
             cv.px(7, y + 6, GOLD); cv.px(8, y + 6, GOLD)
+            cv.px(7, y + 5, shade(GOLD, 1.5))
+        # 사모·익선관: 비단에 도는 윤과 날개의 테
+        cv.px(5, y + 2, shade(c, 2.0)); cv.px(5, y + 3, shade(c, 1.6)); cv.px(4, y + 6, shade(c, 1.5))
+        if hat == "samo" and not side:
+            cv.px(1, y + 4, shade(c, 1.8)); cv.px(12, y + 4, shade(c, 1.8))
+        if hat == "ikseon":
+            cv.px(3, y + 0, shade(c, 1.9)); cv.px(11, y + 0, shade(c, 1.9))
     elif hat == "tanggeon":
         cv.rect(4, y + 8, 11, y + 8, hexc("#1c1a1c"))
         cv.rect(5, y + 4, 10, y + 7, BLACK_HAT); cv.rect(6, y + 2, 9, y + 3, shade(BLACK_HAT, 1.2))
@@ -283,19 +321,27 @@ def hats(cv: Canvas, s: dict, d: str, oy: int, hair):
         elif side:
             cv.rect(4, y + 15, 5, y + 21, hair); cv.rect(4, y + 22, 5, y + 23, col(s.get("ribbon"), RED))
     elif hat == "jjok":
+        hl = shade(GOLD, 1.5)
         if d == "up":
             cv.rect(6, y + 12, 9, y + 15, shade(hair, 1.15)); cv.rect(3, y + 13, 12, y + 13, GOLD)   # 쪽·비녀
+            cv.px(7, y + 12, shade(hair, 1.4)); cv.px(4, y + 13, hl); cv.px(12, y + 13, hexc("#3c7a6a"))   # 비녀 머리는 비취
         elif side:
             cv.rect(3, y + 12, 5, y + 15, shade(hair, 1.15)); cv.rect(2, y + 13, 6, y + 13, GOLD)
+            cv.px(4, y + 12, shade(hair, 1.4)); cv.px(5, y + 13, hl); cv.px(2, y + 13, hexc("#3c7a6a"))
+        else:                                               # 앞에서는 비녀 양끝이 머리 뒤로 비친다
+            cv.px(2, y + 12, GOLD); cv.px(13, y + 12, hexc("#3c7a6a")); cv.px(3, y + 12, hl)
     elif hat == "gache":
         c = shade(hair, 1.05)
         cv.rect(2, y + 3, 13, y + 7, c); cv.rect(3, y + 2, 12, y + 2, c)
         for xx in range(3, 13, 2):
             cv.px(xx, y + 4, shade(c, 1.5)); cv.px(xx + 1, y + 6, shade(c, 1.5))
         cv.px(7, y + 2, GOLD); cv.px(5, y + 3, GOLD); cv.px(10, y + 3, GOLD)       # 떨잠
+        cv.px(7, y + 1, shade(GOLD, 1.6)); cv.px(8, y + 2, hexc("#3c7a6a"))
+        cv.rect(2, y + 7, 13, y + 7, shade(c, 0.7))                                 # 가체 아래 그늘
     elif hat == "jokduri":
         cv.rect(5, y + 3, 10, y + 5, BLACK_HAT); cv.rect(6, y + 2, 9, y + 2, BLACK_HAT)
         cv.px(6, y + 3, RED); cv.px(9, y + 3, hexc("#3c6e8a")); cv.px(7, y + 1, GOLD); cv.px(8, y + 4, GOLD)
+        cv.px(7, y + 0, shade(GOLD, 1.5)); cv.px(5, y + 4, hexc("#4a4552"))
         if d == "up":
             cv.rect(6, y + 12, 9, y + 15, shade(hair, 1.15)); cv.rect(3, y + 13, 12, y + 13, GOLD)
             cv.rect(7, y + 16, 8, y + 26, RED)              # 도투락댕기
@@ -314,6 +360,7 @@ def hats(cv: Canvas, s: dict, d: str, oy: int, hair):
     elif hat == "hwagwan":
         cv.rect(5, y + 3, 10, y + 5, GOLD); cv.rect(6, y + 2, 9, y + 2, shade(GOLD, 1.2))
         cv.px(5, y + 3, RED); cv.px(10, y + 3, hexc("#3c6e8a")); cv.px(7, y + 1, RED); cv.px(8, y + 4, hexc("#4f7d4a"))
+        cv.px(6, y + 2, shade(GOLD, 1.6)); cv.rect(5, y + 5, 10, y + 5, shade(GOLD, 0.75))
         if d == "up":
             cv.rect(6, y + 12, 9, y + 15, shade(hair, 1.15))
     elif hat == "dongja":
@@ -399,6 +446,13 @@ def body(cv: Canvas, s: dict, d: str, f: int, oy: int):
             cv.rect(4, y + 30 - lo[0], 6, y + 30 - lo[0], INK); cv.rect(9, y + 30 - lo[1], 11, y + 30 - lo[1], INK)
             if not back:
                 cv.rect(7, y + 22, 8, bottom, shade(top, 0.9))      # 앞섶이 겹치는 곳
+                cv.vline_(6, y + 23, bottom - 1, shade(top, 1.08))  # 앞섶 가장자리의 빛
+        # 주름: 허리 아래로 늘어진 두 골, 밑단은 한 단 어둡게
+        for xx in ((5, 10) if not back else (5, 8, 10)):
+            cv.vline_(xx, y + 24, bottom - 1, shade(top, 0.86))
+        cv.rect(4, bottom, 11, bottom, shade(top, 0.8))
+        if not seated:
+            cv.px(3, bottom, shade(top, 0.8)); cv.px(12, bottom, shade(top, 0.7))
         if o in ("dallyeong", "yongpo"):
             cv.rect(4, y + 22, 11, y + 22, belt)
             for xx in (5, 8, 10):
@@ -414,7 +468,9 @@ def body(cv: Canvas, s: dict, d: str, f: int, oy: int):
             if not back:
                 cv.rect(6, y + 16, 9, y + 16, shade(top, 0.7))     # 둥근 깃
         else:
+            cv.rect(4, y + 21, 11, y + 21, shade(top, 0.82))      # 띠 아래 그늘
             cv.rect(4, y + 20, 11, y + 20, belt)
+            cv.px(4, y + 20, shade(belt, 1.3))
             if not back:
                 cv.px(9, y + 21, belt); cv.px(9, y + 22, belt); cv.px(10, y + 23, belt)   # 세조대 술
                 cv.px(6, y + 16, WHITE); cv.px(7, y + 17, WHITE); cv.px(8, y + 16, shade(top, 0.75))   # 동정·깃
@@ -431,10 +487,15 @@ def body(cv: Canvas, s: dict, d: str, f: int, oy: int):
             x0, x1 = 4 - min(2, i // 3) + sway, 11 + min(2, i // 3) + sway
             cv.rect(x0, yy, x1, yy, lower)
             cv.px(x1, yy, shade(lower, 0.8))
-        for xx in (6, 9):
-            for yy in range(y + 21, end + 1, 2):
-                cv.px(xx, yy, shade(lower, 0.88))
+        for i, yy in enumerate(range(y + 21, end + 1)):              # 치마 주름: 골은 어둡게, 마루는 밝게
+            sway = (walk if i > 4 and not seated else 0)
+            cv.px(6 + sway, yy, shade(lower, 0.82)); cv.px(9 + sway, yy, shade(lower, 0.82))
+            cv.px(5 + sway, yy, shade(lower, 1.1))
+            if i > 3:
+                cv.px(8 + sway, yy, shade(lower, 1.06))
+        cv.tone_row(end, 0.8)                                          # 밑단
         cv.rect(4, y + 20, 11, y + 20, shade(lower, 1.15))             # 치마 말기
+        cv.rect(4, y + 19, 11, y + 19, shade(top, 0.82))               # 저고리 도련 그늘
         if not seated:
             if walk <= 0:
                 cv.rect(5, y + 30, 6, y + 30, hexc("#7a3b4a"))
@@ -444,11 +505,16 @@ def body(cv: Canvas, s: dict, d: str, f: int, oy: int):
             cv.rect(5, y + 20, 10, y + 22, top); cv.px(4, y + 21, top); cv.px(11, y + 21, top)
     else:  # baji
         cv.cloth(4, y + 16, 11, y + 20, top)
+        cv.rect(4, y + 20, 10, y + 20, shade(top, 0.85))                # 저고리 도련
         if seated:
             cv.cloth(3, y + 21, 12, y + 25, lower)
+            cv.rect(3, y + 21, 12, y + 21, shade(lower, 0.8))
         else:
             cv.cloth(4, y + 21, 11, y + 22, lower)
             cv.rect(3, y + 23, 12, y + 25, lower); cv.px(12, y + 24, shade(lower, 0.8))
+            cv.rect(4, y + 21, 11, y + 21, shade(lower, 0.8))           # 저고리 밑 그늘
+            cv.vline_(7, y + 23, y + 25, shade(lower, 0.84)); cv.vline_(8, y + 23, y + 25, shade(lower, 0.84))   # 가랑이 골
+            cv.px(4, y + 23, shade(lower, 1.12)); cv.px(10, y + 24, shade(lower, 0.88))
             lo = {-1: (0, 1), 0: (0, 0), 1: (1, 0)}[walk]
             for (lx, up) in ((4, lo[0]), (9, lo[1])):
                 cv.rect(lx, y + 26 - up, lx + 2, y + 26 - up, lower)
@@ -467,11 +533,22 @@ def body(cv: Canvas, s: dict, d: str, f: int, oy: int):
         stripes = [hexc(c) for c in ("#c8423a", "#f0d26a", "#4f7d4a", "#2e4a78", "#e9a2a8")]
     else:
         stripes = None
-    for side_x in ((4 - sw, 3), (12, 12 + sw - 1)):
-        x0, x1 = side_x
-        for yy in range(y + 16, sl + 1):
+    # 걸을 때 팔이 다리와 엇갈려 흔들린다: 앞으로 나온 팔은 한 칸 길어 보인다
+    swing = (0, 0) if seated else ({-1: (0, 1), 0: (0, 0), 1: (1, 0)}[walk] if not back else {-1: (1, 0), 0: (0, 0), 1: (0, 1)}[walk])
+    cuff = col(s.get("collar"), None) if o == "chima" else None
+    hands = []
+    for (x0, x1), ext in (((4 - sw, 3), swing[0]), ((12, 12 + sw - 1), swing[1])):
+        end = sl + ext
+        for yy in range(y + 16, end + 1):
             c = stripes[(yy - y) % 5] if stripes else (shade(sleeve, 0.9) if x0 > 8 else sleeve)
+            if yy == end and not stripes:
+                c = cuff or shade(c, 0.82)                                  # 소매 끝(끝동)
+            elif yy == y + 16 and not stripes:
+                c = shade(c, 1.12)                                          # 어깨의 빛
             cv.rect(x0, yy, x1, yy, c)
+        if sw == 2 and not stripes:                                         # 넓은 소매의 안쪽 골
+            cv.vline_(3 if x0 < 8 else 12, y + 18, end - 1, shade(sleeve, 0.8))
+        hands.append(end + 1)
     if seated and not back:
         hy = y + 21
         if f in (3, 4):            # 타자: 손이 번갈아 오르내림
@@ -490,11 +567,20 @@ def body(cv: Canvas, s: dict, d: str, f: int, oy: int):
                 if p == "brush":
                     cv.rect(11, y + 18, 11, y + 21, hexc("#6b4a2a")); cv.px(11, y + 22, INK)
             cv.px(4, y + 21, skin); cv.px(11, y + 21, skin)
-    elif not back:
-        cv.px(x0 if False else 4 - sw + (sw - 1), sl + 1, skin)
-        cv.px(12 + sw - 1, sl + 1, skin)
     else:
-        cv.px(4 - sw + (sw - 1), sl + 1, skin); cv.px(12 + sw - 1, sl + 1, skin)
+        lx, rx = 4 - sw + (sw - 1), 12 + sw - 1
+        cv.px(lx, hands[0], skin); cv.px(rx, hands[1], skin)
+        if not back and not seated:                                         # 서 있을 때 든 물건
+            p, hy = s.get("prop"), hands[1]
+            if p == "fan":                                                  # 접은 합죽선
+                cv.rect(rx + 1, hy - 4, rx + 2, hy, hexc("#c99a52"))
+                cv.vline_(rx + 2, hy - 4, hy, hexc("#8a5a2a")); cv.px(rx + 1, hy - 4, hexc("#e8d6a8"))
+                cv.px(rx + 1, hy + 1, INK)
+            elif p == "brush":                                              # 붓
+                cv.rect(rx + 1, hy - 4, rx + 1, hy, hexc("#8a6a3a")); cv.px(rx + 1, hy + 1, INK)
+            elif p == "pouch":                                              # 약낭
+                cv.rect(lx + 1, y + 22, lx + 2, y + 24, hexc(s.get("pouch_c", "#b8322e")))
+                cv.px(lx + 1, y + 22, GOLD)
 
 
 def frame(s: dict, d: str, f: int) -> Image.Image:
@@ -502,6 +588,8 @@ def frame(s: dict, d: str, f: int) -> Image.Image:
     oy = 2 if f >= 3 else 0                   # 앉으면 2칸 내려앉는다
     body(cv, s, d, f, oy)
     head(cv, s, d, oy)
+    if f in (0, 2):                           # 발을 내디딘 칸은 몸이 한 칸 낮다(0-1-2-1 로 돌면 오르내린다)
+        cv.bob(24)
     cv.outline()
     return cv.image()
 
@@ -516,7 +604,7 @@ def sheet(s: dict) -> Image.Image:
 
 def face(sh: Image.Image) -> Image.Image:
     box = Image.new("RGBA", (22, 22), (0, 0, 0, 0))
-    box.paste(sh.crop((0, 0, 16, 22)), (3, 0))
+    box.paste(sh.crop((16, 0, 32, 22)), (3, 0))          # 1번 칸(바로 선 자세): 0·2번은 한 칸 내려앉아 있다
     return box.resize((176, 176), Image.NEAREST)
 
 

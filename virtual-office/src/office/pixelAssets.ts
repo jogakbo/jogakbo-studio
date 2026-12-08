@@ -4,8 +4,9 @@
  * 하려고 실루엣을 깎고 외곽선을 두르는 데까지 갔지만, 결국 직접 그린 도형은
  * 도형이다. 그래서 검증된 픽셀 아트를 가져와 쓴다.
  *
- *   가구·바닥·벽·카펫 : pixel-agents (MIT, (c) 2026 Pablo De Lucca)
+ *   가구·바닥·벽·카펫 : 한옥풍, scripts/gen_office.py 가 직접 그린다(12-08, 벽·컴퓨터는 12-09)
  *   캐릭터            : 한국 전통 복식 28종, scripts/gen_characters.py 가 직접 그린다(12-08)
+ *   규격(크기·조각 배치)은 pixel-agents (MIT, (c) 2026 Pablo De Lucca) 를 따른다.
  *
  * 출처와 라이선스 전문은 public/assets/office/ATTRIBUTION.md 에 있다.
  *
