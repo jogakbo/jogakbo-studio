@@ -1,0 +1,170 @@
+[
+ {
+  "id": 0,
+  "name": "임금",
+  "desc": "익선관과 곤룡포. 오케스트레이터 전용",
+  "reserved": true
+ },
+ {
+  "id": 1,
+  "name": "선비",
+  "desc": "갓과 흰 도포, 붉은 세조대",
+  "reserved": false
+ },
+ {
+  "id": 2,
+  "name": "유생",
+  "desc": "유건과 옥색 도포",
+  "reserved": false
+ },
+ {
+  "id": 3,
+  "name": "노학자",
+  "desc": "정자관과 잿빛 두루마기, 흰 수염",
+  "reserved": false
+ },
+ {
+  "id": 4,
+  "name": "당상관",
+  "desc": "사모와 붉은 단령, 쌍학 흉배",
+  "reserved": false
+ },
+ {
+  "id": 5,
+  "name": "문관",
+  "desc": "사모와 푸른 단령",
+  "reserved": false
+ },
+ {
+  "id": 6,
+  "name": "참하관",
+  "desc": "사모와 초록 단령",
+  "reserved": false
+ },
+ {
+  "id": 7,
+  "name": "장수",
+  "desc": "전립과 남색 동다리, 붉은 소매",
+  "reserved": false
+ },
+ {
+  "id": 8,
+  "name": "포졸",
+  "desc": "벙거지와 검은 쾌자",
+  "reserved": false
+ },
+ {
+  "id": 9,
+  "name": "도령",
+  "desc": "댕기머리, 하늘빛 저고리와 흰 바지",
+  "reserved": false
+ },
+ {
+  "id": 10,
+  "name": "아씨",
+  "desc": "댕기머리, 노랑 저고리와 다홍 치마",
+  "reserved": false
+ },
+ {
+  "id": 11,
+  "name": "마님",
+  "desc": "쪽머리와 비녀, 옥색 저고리와 쪽빛 치마",
+  "reserved": false
+ },
+ {
+  "id": 12,
+  "name": "상궁",
+  "desc": "어여머리, 초록 당의와 남색 치마",
+  "reserved": false
+ },
+ {
+  "id": 13,
+  "name": "새색시",
+  "desc": "족두리, 연두 저고리와 다홍 치마",
+  "reserved": false
+ },
+ {
+  "id": 14,
+  "name": "할머니",
+  "desc": "남바위와 흰 저고리, 잿빛 치마",
+  "reserved": false
+ },
+ {
+  "id": 15,
+  "name": "할아버지",
+  "desc": "탕건과 흰 바지저고리, 흰 수염",
+  "reserved": false
+ },
+ {
+  "id": 16,
+  "name": "보부상",
+  "desc": "목화 단 패랭이와 베 저고리",
+  "reserved": false
+ },
+ {
+  "id": 17,
+  "name": "농부",
+  "desc": "삿갓과 삼베 바지저고리",
+  "reserved": false
+ },
+ {
+  "id": 18,
+  "name": "뱃사공",
+  "desc": "흰 머릿수건과 쪽빛 저고리",
+  "reserved": false
+ },
+ {
+  "id": 19,
+  "name": "대장장이",
+  "desc": "머리띠와 밤색 저고리",
+  "reserved": false
+ },
+ {
+  "id": 20,
+  "name": "의원",
+  "desc": "탕건과 연두 두루마기",
+  "reserved": false
+ },
+ {
+  "id": 21,
+  "name": "화원",
+  "desc": "복건과 황토빛 도포, 붓",
+  "reserved": false
+ },
+ {
+  "id": 22,
+  "name": "역관",
+  "desc": "갓과 보랏빛 두루마기",
+  "reserved": false
+ },
+ {
+  "id": 23,
+  "name": "스님",
+  "desc": "잿빛 장삼과 붉은 가사",
+  "reserved": false
+ },
+ {
+  "id": 24,
+  "name": "동자",
+  "desc": "쌍상투, 색동저고리",
+  "reserved": false
+ },
+ {
+  "id": 25,
+  "name": "소리꾼",
+  "desc": "갓과 흰 두루마기, 부채",
+  "reserved": false
+ },
+ {
+  "id": 26,
+  "name": "무희",
+  "desc": "화관, 색동 소매와 다홍 치마",
+  "reserved": false
+ },
+ {
+  "id": 27,
+  "name": "서리",
+  "desc": "초립과 잿빛 철릭",
+  "reserved": false
+ }
+]

@@ -266,7 +266,7 @@ RULES = """너는 '{room}' 대화방의 참가자 {name}이다. 방에는 사용
 - 다른 참가자의 말을 되풀이하지 않는다. 동의하면 한 줄로 동의하고 새 내용을 보탠다.
 - 사용자가 말한 것은 근거로 써도 된다. 그 밖의 사실(가격·수치·정책·통계 등)을 말하면 그 문장 끝에 (확인 안 됨)을 붙인다.
 - 모르는 것은 지어내지 말고 모른다고 한다.
-- 계산을 하면 '150만 원 × 12 = 1,800만 원'처럼 식으로 적는다(기계가 다시 계산해 본다). '[기계 검산]'이 틀렸다고 한 값은 쓰지 말고 바로잡는다.
+- 계산을 하면 '150만 원 × 12 = 1,800만 원'처럼 식으로 적는다(기계가 다시 계산해 본다). '[기계 검산]'이 틀렸다고 한 값은 쓰지 말고 바로잡는다. '[기계 검산]'은 기계만 붙인다. 너는 그 이름을 쓰지 않는다.
 - 한국어로 쓴다. 이름표("{name}:")를 앞에 붙이지 않는다."""
 
 FIRST = """지금까지의 대화:
@@ -346,7 +346,22 @@ def agents() -> list[dict]:
         if not rows:
             rows = [dict(a, **_first_model(a)) for a in DEFAULT_AGENTS]
             _save_agents(rows)
+        for r in rows:                     # 캐릭터를 고른 적 없으면 기본(가람·나래) 또는 id 로 정한 얼굴. 파일은 그대로 둔다
+            if not isinstance(r.get("avatar"), int):
+                r["avatar"] = _DEFAULT_AVATAR.get(r.get("id")) or 1 + sum(map(ord, r.get("id", ""))) % (_char_count() - 1)
         return rows
+
+
+# 사무실 캐릭터(virtual-office/src/office/characters.json). 0번 임금은 스튜디오의 오케스트레이터 몫이라 고르지 못한다.
+_CHARS = ROOT / "virtual-office" / "src" / "office" / "characters.json"
+_DEFAULT_AVATAR = {"garam0000001": 11, "narae0000002": 16}
+
+
+def _char_count() -> int:
+    try:
+        return max(2, len(json.loads(_CHARS.read_text(encoding="utf-8"))))
+    except (OSError, ValueError):
+        return 28
 
 
 def _first_model(a: dict) -> dict:
@@ -399,6 +414,11 @@ def _clean_agent(body: dict, base: dict | None = None) -> dict:
         a["provider"] = str(body.get("provider") or "router")[:40]
     if "model" in body or not base:
         a["model"] = str(body.get("model") or "gpt-oss-120b")[:120]
+    if body.get("avatar") is not None:
+        v = body["avatar"]
+        if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v < _char_count():
+            raise ValueError("캐릭터를 골라 주세요")
+        a["avatar"] = v
     return a
 
 
@@ -494,6 +514,15 @@ def view(rid: str) -> dict:
             "max_rounds": MAX_ROUNDS}
 
 
+def _same_model(asked: str, actual: str) -> bool:
+    """라우터가 같은 모델을 제공처 이름으로 돌려줄 때: 'llama-3.3-70b-fp8-fast' →
+    'cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast'. 요청 이름의 조각이 실제 이름에 모두 있으면 같은 모델이다.
+    12-08 놀이터 표가 이것을 다른 모델로 봐 한 모델이 두 줄(패스만 있는 줄, 말만 있는 줄)로 갈렸다."""
+    a = [t for t in re.split(r"[-/:@_]", asked.lower()) if t]
+    b = set(t for t in re.split(r"[-/:@_]", actual.lower()) if t)
+    return bool(a) and len(a) >= 3 and all(t in b for t in a)
+
+
 def stats(rid: str) -> dict:
     """참가자별 비교 표(모델 놀이터). 기계가 셀 수 있는 것만 센다 — 답이 좋은지는 사람이 본다.
     한 에이전트가 도중에 모델을 바꿨으면 모델마다 한 줄이다. 패스는 모델이 적혀 있지 않아 그 에이전트의 지금 모델 줄에 센다."""
@@ -507,7 +536,7 @@ def stats(rid: str) -> dict:
         except KeyError:
             a = {"name": "?", "model": "", "provider": ""}
         # 라우터는 실제로 답한 곳을 붙여 돌려준다('groq/openai/gpt-oss-120b'). 고른 모델과 같으면 한 줄로 묶고 답한 곳만 적는다
-        same = not model or model == a["model"] or model.endswith("/" + a["model"])
+        same = not model or model == a["model"] or model.endswith("/" + a["model"]) or _same_model(a["model"], model)
         key = (aid, a["model"] if same else model)
         if key not in rows:
             rows[key] = {"agent": aid, "name": a["name"], "model": key[1], "local": a.get("provider") == "ollama",
@@ -659,10 +688,14 @@ def _transcript(r: dict, me: str = "") -> str:
             lines.append(f"[사용자] {pre}{m['text']}" + (f"\n{att}" if att else ""))
         elif m["kind"] == "agent":
             tag = f"{m['name']} (너)" if me and m.get("agent") == me else m["name"]
-            lines.append(f"[{tag}] {m['text']}")
+            # 모델이 '(기계 검산)'을 흉내 내 쓰면 다음 사람이 기계 결과로 믿는다(12-08 glm-4.7-flash) — 이름표를 바꿔 넘긴다.
+            lines.append(f"[{tag}] {_FAKE_CHECK.sub('(본인 검산)', m['text'])}")
             if m.get("math"):                      # 다음 사람이 틀린 계산을 이어 쓰지 않게 검산 결과를 같이 보인다
                 lines.append(f"[기계 검산] {_arith().note(m['math'])}")
     return "\n\n".join(lines)[-12000:]
+
+
+_FAKE_CHECK = re.compile(r"[\[(（]?\s*기계\s*검산\s*[\])）]?")
 
 
 def _arith():

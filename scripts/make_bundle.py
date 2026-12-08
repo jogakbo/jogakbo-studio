@@ -19,7 +19,8 @@ TOP = "jogakbo-studio"
 EXCLUDE_PREFIX = ("reports/", "evals/", "preprocessing/", "bridge/extension/", "tests/", ".claude/", ".github/")
 EXCLUDE_FILE = {"kb_eval_baseline.json", "experiments.json", "project-log-history.md", "scripts/eval_questions.json",
                 "START.bat", "RESTART.bat", "STOP.bat", "STATUS.bat", "AUTOSTART.bat", "REMOTE.bat",
-                "CONNECT_AI_BENCHMARK.md"}
+                "CONNECT_AI_BENCHMARK.md",
+                "scripts/playground/run-cloud.cmd", "scripts/playground/register-cloud-test.ps1"}   # 이 PC 의 경로·예약
 
 
 def tracked() -> list[str]:

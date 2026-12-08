@@ -20,7 +20,7 @@ function blockedAt(tiles: Uint8Array, x: number, y: number): boolean {
   return tiles[row * GRID_W + col] === TILE_WALL;
 }
 
-interface Agent { agent_id: string; character_name: string; role: string; department?: string; status?: string; }
+interface Agent { agent_id: string; character_name: string; role: string; department?: string; status?: string; avatar?: number | null; }
 interface TaskMsg { sender: string; target: string; payload: string; }
 
 interface Props {
@@ -315,6 +315,8 @@ export default function PixelOffice({
       if (existing) {
         existing.busy = a.status !== 'Idle';
         existing.seat = seat;
+        existing.name = a.character_name.split(' ')[0];
+        existing.sprite = faceIndex(a.character_name, a.avatar);   // 편집란에서 바꾼 캐릭터를 바로 반영
         return existing;
       }
       const start = seat ? tileFoot(seat.col, seat.row) : randomSpotIn(room);
@@ -329,7 +331,7 @@ export default function PixelOffice({
         seat,
         path: [],
         dest: null,
-        sprite: faceIndex(a.character_name),   // 대화·상세 창의 얼굴과 같은 캐릭터
+        sprite: faceIndex(a.character_name, a.avatar),   // 대화·상세 창의 얼굴과 같은 캐릭터
         busy: a.status !== 'Idle',
         busyTimer: 0,
         speechBubble: undefined,
@@ -590,7 +592,7 @@ export default function PixelOffice({
 
     if (playable) {
       const me = playerRef.current;
-      const sheet = assets.chars[0];
+      const sheet = assets.chars[1 % assets.chars.length];   // 나는 선비. 0번(임금)은 오케스트레이터 몫
       const flip = me.face === 'left';
       const rowKey: keyof typeof CHAR_ROW =
         me.face === 'up' ? 'up' : me.face === 'down' ? 'down' : 'right';

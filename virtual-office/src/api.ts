@@ -1,4 +1,5 @@
 import { DEPT_COLORS } from './deptTheme';
+import { setAgentAvatars } from './components/AgentFace';
 export const API_BASE = '/api';
 
 export interface AgentSummary {
@@ -10,6 +11,8 @@ export interface AgentSummary {
   /** 지금 무엇을 하는 중인지. 부서 단위 활동에서 서버가 계산한다 —
    *  에이전트 개인이 뭘 하는지는 시스템이 모른다. */
   doing?: string;
+  /** 사무실 캐릭터 번호(0=임금, 오케스트레이터 전용). 없으면 이름으로 정한다. */
+  avatar?: number | null;
 }
 
 export interface AgentDetail extends AgentSummary {
@@ -18,7 +21,6 @@ export interface AgentDetail extends AgentSummary {
   persona?: string;
   preferred_model?: string;
   telegram_bot_token?: string;
-  avatar?: string;
   position?: { x: number; y: number };
 }
 
@@ -528,7 +530,7 @@ export function track(type: string, target = '', meta: Record<string, string | n
 /* ── 사랑방 (서버 bridge/sarangbang.py) — 사용자와 에이전트들의 대화방 ── */
 export interface SbAgent {
   id: string; name: string; persona: string; prompt: string; provider: string; model: string;
-  default?: boolean; color: number;
+  default?: boolean; color: number; /** 사무실 캐릭터 번호(1~) */ avatar?: number;
 }
 export interface SbPersona { label: string; hint: string; prompt: string }
 /** 에이전트에게 줄 수 있는 모델 — 지금 쓸 수 있는지와 함께(서버 sarangbang.models) */
@@ -592,7 +594,8 @@ export const sb = {
 
 export const api = {
   health: () => safeJson<{ status: string; redis: string; vllm: string }>(fetch(`${API_BASE}/health`)),
-  listAgents: () => safeJson<{ total: number; agents: AgentSummary[] }>(fetch(`${API_BASE}/agents`)),
+  listAgents: () => safeJson<{ total: number; agents: AgentSummary[] }>(fetch(`${API_BASE}/agents`))
+    .then(d => { if (d?.agents) setAgentAvatars(d.agents); return d; }),
   getAgent: (id: string) => safeJson<AgentDetail>(fetch(`${API_BASE}/agents/${id}`)),
   updateAgent: (id: string, updates: Partial<AgentDetail>) =>
     safeJson<{ ok: boolean; agent: AgentDetail }>(

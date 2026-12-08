@@ -966,6 +966,32 @@ def _save_agent(agent: dict) -> bool:
         return False
 
 
+# 사무실 캐릭터(scripts/gen_characters.py 가 그림). 0번(임금)은 오케스트레이터 전용이다.
+_CHAR_FILE = Path(__file__).parent / "virtual-office" / "src" / "office" / "characters.json"
+
+
+def _char_count() -> int:
+    try:
+        return len(json.loads(_CHAR_FILE.read_text(encoding="utf-8")))
+    except Exception:  # noqa: BLE001
+        return 28
+
+
+def _is_orchestrator(agent: dict) -> bool:
+    return "orchestrator" in str(agent.get("role", "")).lower() and agent.get("department") == "orchestration_dept"
+
+
+def _clean_avatar(agent: dict, v) -> int | None:
+    """오케스트레이터는 늘 0. 나머지는 1~(캐릭터 수-1), 아니면 None(이름으로 정함)."""
+    if _is_orchestrator(agent):
+        return 0
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if 1 <= n < _char_count() else None
+
+
 def _get_agent(agent_id: str) -> dict | None:
     for a in _load_all_agents():
         if a.get("agent_id") == agent_id:
@@ -2119,6 +2145,7 @@ class Handler(BaseHTTPRequestHandler):
                     "character_name": a.get("character_name", ""),
                     "role":           a.get("role", ""),
                     "department":     dept,
+                    "avatar":         0 if _is_orchestrator(a) else a.get("avatar"),
                     "status":         "Working" if busy else a.get("status", "Idle"),
                     # 무엇을 하고 있는지까지 준다. "일하는 중" 만으로는
                     # 화면이 또 한 번 "그래서 뭘?" 을 못 답한다.
@@ -2938,6 +2965,9 @@ class Handler(BaseHTTPRequestHandler):
             if not agent:
                 _json_resp(self, 404, {"error": "Agent not found"})
                 return
+            if _is_orchestrator(agent):
+                _json_resp(self, 400, {"error": "오케스트레이터는 지울 수 없습니다"})
+                return
             try:
                 Path(agent["_file"]).unlink()
                 _json_resp(self, 200, {"ok": True, "deleted": agent_id})
@@ -2985,6 +3015,14 @@ class Handler(BaseHTTPRequestHandler):
             for k, v in updates.items():
                 if k in allowed:
                     agent[k] = v
+            if "character_name" in updates:
+                name = str(updates.get("character_name") or "").strip()[:20]
+                if not name:
+                    _json_resp(self, 400, {"error": "이름을 적어 주세요"})
+                    return
+                agent["character_name"] = name
+            if "avatar" in updates:
+                agent["avatar"] = _clean_avatar(agent, updates.get("avatar"))
             ok = _save_agent(agent)
             out = {k: v for k, v in agent.items() if not k.startswith("_")}
             _json_resp(self, 200, {"ok": ok, "agent": out})
@@ -3729,19 +3767,34 @@ class Handler(BaseHTTPRequestHandler):
 
         elif path == "/api/agents":
             body = self._read_body()
-            agent_id = body.get("agent_id") or f"agent_{uuid.uuid4().hex[:8]}"
-            dept_id  = body.get("department", "orchestration_dept")
+            agent_id = f"agent_{uuid.uuid4().hex[:8]}"          # 받은 id 는 쓰지 않는다(파일 이름이 된다)
+            dept_id  = str(body.get("department", ""))
+            import re as _re
+            if not _re.fullmatch(r"[a-z_]+_dept", dept_id) or not (DEPARTMENTS_DIR / dept_id).is_dir():
+                _json_resp(self, 400, {"error": "부서를 골라 주세요"})
+                return
+            if dept_id == "orchestration_dept":
+                _json_resp(self, 400, {"error": "오케스트레이션 부서에는 오케스트레이터 한 명만 둡니다"})
+                return
+            name = str(body.get("character_name") or "").strip()[:20]
+            if not name:
+                _json_resp(self, 400, {"error": "이름을 적어 주세요"})
+                return
             dept_dir = DEPARTMENTS_DIR / dept_id / "agents"
             dept_dir.mkdir(parents=True, exist_ok=True)
             agent = {
                 "agent_id":       agent_id,
-                "character_name": body.get("character_name", "새 에이전트"),
+                "character_name": name,
                 "role":           body.get("role", "Agent"),
                 "level":          body.get("level", 1),
                 "base_prompt":    body.get("base_prompt", ""),
                 "persona":        body.get("persona", ""),
+                "preferred_model": str(body.get("preferred_model") or ""),
                 "status":         "Idle",
             }
+            av = _clean_avatar({"department": dept_id}, body.get("avatar"))
+            if av is not None:
+                agent["avatar"] = av
             file_path = dept_dir / f"{agent_id}.json"
             file_path.write_text(json.dumps(agent, ensure_ascii=False, indent=2), encoding="utf-8")
             agent["department"] = dept_id

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import ast
+import math
 import operator
 import re
 
@@ -31,8 +32,14 @@ _TIME = re.compile(r"(?<=[\d\s])(시간|분|초|h|min|년|개월|달|주|일)")
 _PART = re.compile(rf"(?P<d>{_G})(?P<k>\s?천)?(?:\s?(?P<b>[만억조]))?")
 _SPACES = re.compile(r"[\u00a0\u2007\u2009\u202f]")     # 좁은 빈칸 등(모델이 숫자와 단위 사이에 쓴다)
 _GROUP = re.compile(r"(?<=\d) (?=\d{3}(?![\d.,]))")
+_APPROX = re.compile(r"([=＝]\s*\**\s*)?≈")
 _CUT_BEFORE = re.compile(r"(?:[+\-−×xX*/÷(]|\d\s*[A-Za-z가-힣]{0,3})\s*$")
 _CUT_AFTER = re.compile(rf"{_UNIT}\s*\**\s*[+×xX*/÷]\s*\d")
+# LaTeX 로 쓴 식('$9,900x \times (1 - 0.035)$'). 12-08 클라우드 모델(qwen3.8)이 이렇게 썼고 '\times' 를 못 읽어
+# 앞이 잘린 식을 틀렸다고 했다.
+_LATEX = ((re.compile(r"\\(?:times|cdot)"), " × "), (re.compile(r"\\div"), " ÷ "), (re.compile(r"\$|\\[,;! ]"), " "))
+# '225.만'처럼 숫자가 빠진 표기(모델 출력 손상). 계산이 틀린 것과 다르므로 판정하지 않는다.
+_BROKEN = re.compile(r"^\.\s?[천만억조]")
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 
 
@@ -97,7 +104,21 @@ def _tolerance(res: str, about: bool, right: float) -> float:
     zeros = 0 if "." in n else len(n) - len(n.rstrip("0"))
     unit *= scale / (100 if m["p"] else 1)
     half = 5 if about else 0.5
-    return max(unit * half, min(unit * 10 ** zeros * half, abs(right) * (0.02 if about else 0.005)))
+    tol = max(unit * half, min(unit * 10 ** zeros * half, abs(right) * (0.02 if about else 0.005)))
+    if "." in n:              # 소수로 적은 답은 어림값이다: 0.05% 안은 같은 값으로 본다('228.17명', 실제 228.19)
+        tol = max(tol, abs(right) * 0.0005)
+    return tol
+
+
+def _cut_ok(res: str, right: float, said: float) -> bool:
+    """버림·올림도 맞은 것으로 본다: '420,000 ÷ 0.88 = 477,272'(버림), '228.2명 → 229명'(올림).
+    12-08 클라우드 실측에서 버림을 틀림으로 본 헛경보가 있었다."""
+    m = _ONE.match(res)
+    n, scale = _parts(m["n"])[-1]
+    unit = (10.0 ** -len(n.split(".")[1]) if "." in n else 1.0) * scale / (100 if m["p"] else 1)
+    q = right / unit
+    eps = unit * 1e-6
+    return abs(math.floor(q) * unit - said) <= eps or abs(math.ceil(q) * unit - said) <= eps
 
 
 def _fmt(v: float, res: str) -> str:
@@ -122,11 +143,35 @@ def scan(text: str) -> tuple[int, list[dict]]:
     """(다시 계산해 본 식의 수, 틀린 것). 비교 표가 '식 n개 중 틀림 k개'를 보인다."""
     found, n = [], 0
     text = _SPACES.sub(" ", text or "")
+    for pat, rep in _LATEX:
+        text = pat.sub(rep, text)
     text = _GROUP.sub("", text)                       # '650 000 원' → '650000 원' (빈칸으로 자릿수를 나눈 숫자)
-    for m in [*_PAT.finditer(text), *_PAT2.finditer(text)]:
+    # '='없이 '≈'만 쓴 식도 본다. 12-08 실측: 로컬 두 모델이 '218만 ÷ 9,545.5 ≈ 22.88명'(10배 틀림)을 적었는데 지나쳤다.
+    text = _APPROX.sub(lambda m: m[0] if m[1] else "= ≈", text)
+    # 한 줄씩 본다. 12-08 실측: 윗줄의 답(9,553.5원)과 아랫줄 첫머리의 괄호 식을 '값(식)'으로 엮어 헛경보를 냈다.
+    for line in text.splitlines():
+        n2, f2 = _scan_line(line)
+        n += n2; found += f2
+    return n, found
+
+
+def _chain(text: str):
+    """'a = b ÷ c = d' 처럼 이어진 식에서 다음 식은 앞 식의 답에서 시작한다. finditer 는 겹치는 식을 건너뛰어
+    12-08 '= 218만 ÷ (…) = 218만 ÷ 9,545.5 ≈ 22.88명'(10배 틀림)을 놓쳤다."""
+    pos = 0
+    while (m := _PAT.search(text, pos)):
+        yield m
+        pos = m.start("res")
+
+
+def _scan_line(text: str) -> tuple[int, list[dict]]:
+    found, n = [], 0
+    for m in [*_chain(text), *_PAT2.finditer(text)]:
         # 식의 앞이나 뒤가 잘렸으면(앞에 '0.5 h ×' 처럼 못 읽은 항, 뒤에 '× 2' 가 이어짐) 판정하지 않는다.
         # 12-07 실측: '0.5 h × 22 일 × 12 개월 = 132 h' 를 중간부터 읽어 맞는 계산을 틀렸다고 했다.
         if _CUT_BEFORE.search(text[:m.start()]) or (m.re is _PAT and _CUT_AFTER.match(text[m.end():])):
+            continue
+        if _BROKEN.match(text[m.end("res"):]):
             continue
         expr = m["expr"].strip()
         # 단위를 바꾸는 식('30분 × 4 = 2시간', '18개월 = 1.5년')은 환산이 필요해 판정하지 않는다
@@ -141,7 +186,10 @@ def scan(text: str) -> tuple[int, list[dict]]:
         n += 1
         said = _value(_ONE.match(m["res"]))
         about = bool(m["about"])
-        if abs(right - said) > _tolerance(m["res"], about, right):
+        # '(70 - 40) / 40 * 100 = 75%': 이미 100 을 곱한 값에 % 를 붙였다. 12-08 이것을 틀렸다고 해 모델이 반박했다.
+        if "%" in m["res"] and re.search(r"[×xX*]\s*100(?![\d.,])", expr):
+            right /= 100
+        if abs(right - said) > _tolerance(m["res"], about, right) and not _cut_ok(m["res"], right, said):
             found.append({"expr": expr, "said": m["res"].strip(), "right": _fmt(right, m["res"])})
     return n, found
 

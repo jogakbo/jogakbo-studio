@@ -4,7 +4,7 @@ import { AgentSummary, AgentDetail, deptLabels, api, type DialogueEntry } from '
 import { deptColor, deptTint } from '../deptTheme';
 import AgentChat from './AgentChat';
 import Icon from './Icon';
-import AgentFace from './AgentFace';
+import AgentFace, { CHARACTERS, KING, faceIndex } from './AgentFace';
 import { C } from '../theme';
 
 /* 픽셀 오피스는 열어 볼 때까지 필요 없다.
@@ -22,6 +22,8 @@ interface Props {
   onDeptChat: (dept: string, msg: string) => void;
   /** 프로젝트 탭으로. 여기는 보는 곳이고, 일은 저기서 시작한다. */
   onOpenProjects?: () => void;
+  /** 에이전트를 만들거나 고친 뒤 목록을 다시 읽는다(사무실 캐릭터가 바로 바뀌게). */
+  onAgentsChanged?: () => void;
 }
 
 interface FeedEvent {
@@ -132,25 +134,32 @@ function cleanPayload(raw: string): string {
 }
 
 /* ── 페르소나 편집 모달 ── */
+/** 에이전트 편집란. agent_id 가 비어 있으면 새로 만든다(그 부서에).
+ *  캐릭터는 한국 전통 복식 28종에서 고른다. 0번(임금)은 오케스트레이터 전용이라 다른 사람은 고를 수 없고,
+ *  오케스트레이터는 임금으로 고정이라 고르기 칸을 잠근다. */
 function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (updated?: AgentDetail) => void }) {
+  const isNew = !agent.agent_id;
+  const isKing = /orchestrator/i.test(agent.role ?? '') && agent.department === 'orchestration_dept';
   const [form, setForm] = useState({
     character_name: agent.character_name ?? '',
     role: agent.role ?? '',
     persona: agent.persona ?? '',
     base_prompt: agent.base_prompt ?? '',
     preferred_model: agent.preferred_model ?? '',
+    avatar: isKing ? KING : faceIndex(agent.character_name ?? '', agent.avatar),
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const save = async () => {
+    if (!form.character_name.trim()) { setError('이름을 적어 주세요.'); return; }
     setSaving(true);
     setError('');
     try {
-      const r = await fetch(`/api/agents/${agent.agent_id}`, {
-        method: 'PATCH',
+      const r = await fetch(isNew ? '/api/agents' : `/api/agents/${agent.agent_id}`, {
+        method: isNew ? 'POST' : 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(isNew ? { ...form, department: agent.department } : form),
       });
       const d = await r.json();
       if (d.ok) onClose(d.agent);
@@ -170,15 +179,34 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
     <div className="pem-bg" onClick={() => onClose()}>
       <div className="pem-modal" onClick={e => e.stopPropagation()}>
         <div className="pem-header" style={{ borderBottomColor: deptTint(deptId, 0.4) }}>
-          <AgentFace name={form.character_name || agent.character_name} color={color} size={40} />
+          <AgentFace name={form.character_name || agent.character_name} avatar={form.avatar} color={color} size={40} />
           <div>
-            <div className="pem-title">에이전트 페르소나 편집</div>
+            <div className="pem-title">{isNew ? '새 에이전트' : '에이전트 편집'}</div>
             <div className="pem-sub" style={{ color }}>{meta.role}</div>
           </div>
           <button className="pem-close" onClick={() => onClose()}><Icon name="close" size={14} /></button>
         </div>
 
         <div className="pem-body">
+          <div className="pem-row">
+            <label className="pem-label">캐릭터 <span className="pem-hint">{CHARACTERS[form.avatar]?.name} · {CHARACTERS[form.avatar]?.desc}</span></label>
+            {isKing
+              ? <div className="pem-note">오케스트레이터는 임금(익선관·곤룡포)으로 고정입니다.</div>
+              : (
+                <div className="pem-chars" role="radiogroup" aria-label="캐릭터">
+                  {CHARACTERS.filter(c => !c.reserved).map(c => (
+                    <button key={c.id} type="button" role="radio" aria-checked={form.avatar === c.id}
+                      className={`pem-char ${form.avatar === c.id ? 'on' : ''}`}
+                      style={form.avatar === c.id ? { borderColor: color } : undefined}
+                      title={`${c.name} — ${c.desc}`}
+                      onClick={() => setForm(f => ({ ...f, avatar: c.id }))}>
+                      <img src={`/assets/avatars/face_${c.id}.png`} alt="" draggable={false} />
+                      <span>{c.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+          </div>
           <div className="pem-row">
             <label className="pem-label">이름</label>
             <input className="pem-input" value={form.character_name}
@@ -214,7 +242,7 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
           <button className="pem-cancel" onClick={() => onClose()}>취소</button>
           <button className="pem-save" onClick={save} disabled={saving}
             style={{ background: color }}>
-            {saving ? '저장하는 중…' : '저장'}
+            {saving ? '저장하는 중…' : isNew ? '만들기' : '저장'}
           </button>
         </div>
       </div>
@@ -247,7 +275,7 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
    불렀다 — 이름은 장식이고 말은 부서로 갔다. 서버는 애초에 부서
    단위로만 지시를 받는다. 그래서 지시 입력칸을 **부서 카드 안**으로
    옮겼다. 할 수 없는 일을 할 수 있는 것처럼 보이지 않게. */
-export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptChat, onOpenProjects }: Props) {
+export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptChat, onOpenProjects, onAgentsChanged }: Props) {
   const [feed, setFeed] = useState<FeedEvent[]>([]);
   const [dialogue, setDialogue] = useState<DialogueEntry[]>([]);
   const [stats, setStats] = useState<SystemStats | null>(null);
@@ -537,7 +565,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
                     그 사람들이다. 셋까지만, 나머지는 숫자로. */}
                 <span className="am-card-faces" aria-hidden="true">
                   {deptAgents.slice(0, 3).map(a => (
-                    <AgentFace key={a.agent_id} name={a.character_name} color={color} size={30} />
+                    <AgentFace key={a.agent_id} name={a.character_name} avatar={a.avatar} color={color} size={30} />
                   ))}
                   {deptAgents.length === 0 && (
                     <span className="am-card-ico" style={{ background: deptTint(deptId, 0.1), borderColor: deptTint(deptId, 0.4) }}>
@@ -564,7 +592,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
                   <div className="am-card-role" style={{ color }}>{meta.role}</div>
                   <p className="am-card-desc">{meta.desc}</p>
 
-                  <div className="am-team-label">팀원 {deptAgents.length}명 — 누르면 페르소나 편집</div>
+                  <div className="am-team-label">팀원 {deptAgents.length}명 — 누르면 캐릭터·이름·페르소나 편집</div>
                   <div className="am-team-list">
                     {deptAgents.length === 0
                       ? <span className="am-chip-empty">에이전트 없음</span>
@@ -577,7 +605,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
                             }}
                             onClick={() => openPersona(a.agent_id)}
                             title={`${a.character_name} — 클릭하여 편집`}>
-                            <AgentFace name={a.character_name} color={color} size={22} />
+                            <AgentFace name={a.character_name} avatar={a.avatar} color={color} size={22} />
                             <span className="am-member-name">{a.character_name}</span>
                             <span className="am-member-role">{roleKo(a.role)}</span>
                             {a.status !== 'Idle' && <span className="am-chip-live" style={{ background: color }} />}
@@ -607,10 +635,18 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
                               // 성공했을 때만 숨긴다. 머릿수 배지는 상위가 들고
                               // 있어 여기서 못 고치므로 새로고침해야 맞는다.
                               row?.style.setProperty('display', 'none');
+                              onAgentsChanged?.();
                             }}><Icon name="close" size={14} /></button>
                         </div>
                       ))
                     }
+                    {deptId !== 'orchestration_dept' && (
+                      <button className="am-team-add"
+                        onClick={() => setEditAgent({ agent_id: '', character_name: '', role: 'Agent', department: deptId,
+                                                      status: 'Idle', persona: '', base_prompt: '', preferred_model: '' })}>
+                        <Icon name="plus" size={14} /> 에이전트 추가
+                      </button>
+                    )}
                   </div>
 
                   {/* 이 부서에 지시.
@@ -841,7 +877,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
       {editAgent && (
         <PersonaEditModal
           agent={editAgent}
-          onClose={() => setEditAgent(null)}
+          onClose={updated => { setEditAgent(null); if (updated) onAgentsChanged?.(); }}
         />
       )}
     </div>

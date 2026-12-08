@@ -62,6 +62,30 @@ class Check(unittest.TestCase):
         self.assertEqual(self.wrong("약 33만(100만 ÷ 3)"), [])
         self.assertEqual(self.wrong("회의(3명 × 2)"), [])
 
+    def test_cloud_replies_12_08(self):
+        """12-08 클라우드 놀이터(모델 8개, 질문 6개)에서 헛경보였던 꼴과 진짜 틀린 꼴."""
+        # 헛경보였던 것: 모두 맞은 것으로 봐야 한다
+        self.assertEqual(self.wrong(r"양변을 정리하면 $9,900x \times (1 - 0.035) = 2,180,000$ 이고"), [])   # LaTeX
+        self.assertEqual(self.wrong("9,900원 × (1 - 0.035) = 9,553.5원\n(2,000,000원 + 180,000원) ÷ 9,553.5원 = 228.17명"), [])  # 줄 넘김
+        self.assertEqual(self.wrong("420,000원 ÷ 0.88 = 477,272원이 나옵니다"), [])                          # 버림
+        self.assertEqual(self.wrong("2,180,000 ÷ 9,553.5 = 229명"), [])                                       # 올림(사람 수)
+        self.assertEqual(self.wrong("50만 원 ÷ 12 = 4만 1,666원"), [])
+        self.assertEqual(self.wrong("(70 - 40) / 40 * 100 = 75%"), [])                                        # ×100 한 퍼센트
+        self.assertEqual(self.wrong("x = 218만 / 0.965 = 225.만 원입니다"), [])                              # 깨진 표기는 판정 안 함
+        # 진짜 틀린 것: 그대로 잡는다
+        self.assertEqual(self.wrong("회원수 = 2,180,000 / 9,535.5 = 약 22,814.34명이므로"), [("22,814.34", "228.62")])
+        self.assertTrue(self.wrong("(70 - 40) / 40 * 100 = 65%"))
+        self.assertEqual(self.wrong("2,180,000 ÷ 9,553.5 = 231명"), [("231", "228.19")])
+
+    def test_approx_sign_alone_is_checked_12_08(self):
+        """'='없이 '≈'만 쓴 식을 지나쳐, 로컬 두 모델이 10배 틀린 답(23명, 맞는 값 229명)이 그대로 넘어갔다."""
+        self.assertEqual(self.wrong("218만 ÷ 9,545.5 ≈ 22.88명"), [("22.88", "228.38")])
+        self.assertEqual(self.wrong("(2,000,000 + 180,000) ÷ 9,553.5 ≈ 228.2이므로 229명"), [])
+        self.assertEqual(self.wrong("680,000 ÷ 9,750 ≈ 69.74개"), [])
+        # 이어진 식: 앞 식을 건너뛰어도 다음 식은 앞 식의 답에서 시작해 읽는다
+        chain = "= 218만 ÷ (9,900 - 0.035 × 9,900) = 218만 ÷ 9,545.5 ≈ 22.88명"
+        self.assertEqual(self.wrong(chain), [("22.88", "228.38")])
+
     def test_unit_conversion_is_not_judged(self):
         self.assertEqual(arith.scan("2시간(30분 × 4)"), (0, []))
         self.assertEqual(arith.scan("30분 × 4 = 2시간"), (0, []))

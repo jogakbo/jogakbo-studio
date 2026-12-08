@@ -1588,6 +1588,7 @@ function MainScreen() {
           cycleStatus={cycleStatus}
           onDeploy={() => setShowTeam(true)}
           onOpenProjects={() => setActiveTab('projects')}
+          onAgentsChanged={() => api.listAgents().then(d => setAgents(d?.agents ?? []))}
           // **한 번짜리.** 입력창을 그 부서에 묶지 않는다 — 묶으면 보보로
           // 돌아올 길이 없다(대화 상대 피커를 없앴다).
           onDeptChat={(d, msg) => { setActiveTab('main'); setTimeout(() => send(msg, d), 100); }}

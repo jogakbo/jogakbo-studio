@@ -5,7 +5,7 @@
  * 도형이다. 그래서 검증된 픽셀 아트를 가져와 쓴다.
  *
  *   가구·바닥·벽·카펫 : pixel-agents (MIT, (c) 2026 Pablo De Lucca)
- *   캐릭터            : JIK-A-4 MetroCity Free Topdown Character Pack (CC0)
+ *   캐릭터            : 한국 전통 복식 28종, scripts/gen_characters.py 가 직접 그린다(12-08)
  *
  * 출처와 라이선스 전문은 public/assets/office/ATTRIBUTION.md 에 있다.
  *
@@ -26,6 +26,8 @@ export const FRAME = {
   typing:  [3, 4] as const,
   reading: [5, 6] as const,
 };
+
+import { CHARACTERS } from '../components/AgentFace';
 
 const BASE = 'assets/office';
 
@@ -124,7 +126,7 @@ export function loadOfficeAssets(): Promise<OfficeAssets> {
   if (cached) return cached;
   cached = (async () => {
     const [chars, floors, wall, carpets] = await Promise.all([
-      Promise.all([0, 1, 2, 3, 4, 5].map(i => loadImage(`${BASE}/characters/char_${i}.png`))),
+      Promise.all(CHARACTERS.map(c => loadImage(`${BASE}/characters/char_${c.id}.png`))),
       Promise.all([0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => loadImage(`${BASE}/floors/floor_${i}.png`))),
       loadImage(`${BASE}/walls/wall_0.png`),
       Promise.all([0, 1, 2].map(i => loadImage(`${BASE}/carpets/carpet_${i}.png`))),

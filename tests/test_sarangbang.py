@@ -51,6 +51,19 @@ class Agents(Base):
         sb.delete_agent(a["id"])
         self.assertNotIn("다온", [x["name"] for x in sb.agents()])
 
+    def test_avatar_rules(self):
+        """사랑방 에이전트도 사무실 캐릭터를 고른다. 0번(임금)은 오케스트레이터 몫이라 못 고른다."""
+        got = {a["id"]: a["avatar"] for a in sb.agents()}
+        self.assertEqual((got["garam0000001"], got["narae0000002"]), (11, 16))
+        for bad in (0, -1, 999, "3", True):
+            with self.assertRaises(ValueError):
+                sb.create_agent({"name": "다온", "avatar": bad})
+        a = sb.create_agent({"name": "다온", "avatar": 23})
+        self.assertEqual(a["avatar"], 23)
+        self.assertEqual(sb.update_agent(a["id"], {"avatar": 5})["avatar"], 5)
+        b = sb.create_agent({"name": "두리"})                 # 안 고르면 id 로 정한 얼굴(1 이상)
+        self.assertGreaterEqual(next(x for x in sb.agents() if x["id"] == b["id"])["avatar"], 1)
+
     def test_update_keeps_other_fields(self):
         a = sb.update_agent("narae0000002", {"provider": "ollama", "model": "gemma3:12b"})
         self.assertEqual(a["name"], "나래")
@@ -102,6 +115,14 @@ class Text(unittest.TestCase):
         t = sb._transcript(r, me="garam0000001")
         self.assertIn("[가람 (너)] A", t)
         self.assertIn("[나래] B", t)
+
+    def test_fake_machine_check_label_is_renamed(self):
+        """12-08 glm-4.7-flash 가 '(기계 검산) ... 680만 ÷ 9,750 ≈ 70개'처럼 기계 표시를 흉내 냈다."""
+        r = {"messages": [{"kind": "agent", "agent": "garam0000001", "name": "가람",
+                           "text": "(기계 검산) 680만 ÷ 9,750 ≈ 70개. [기계 검산] 맞음"}]}
+        t = sb._transcript(r)
+        self.assertNotIn("기계 검산", t)
+        self.assertIn("(본인 검산) 680만", t)
 
 
 class Models(Base):
@@ -409,3 +430,12 @@ class Stop(Flow):
             self.assertFalse(any(k for k in sb._COOL))                 # 멈춤을 모델 실패로 적지 않음
         finally:
             sb._call, d.stream_backend = saved
+
+
+class SameModel(unittest.TestCase):
+    def test_router_alias_is_same_model(self):
+        """12-08 놀이터 표가 라우터의 제공처 이름을 다른 모델로 봐 한 모델이 두 줄로 갈렸다."""
+        self.assertTrue(sb._same_model("llama-3.3-70b-fp8-fast", "cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
+        self.assertTrue(sb._same_model("nemotron-3.5-super-vl", "openrouter/nvidia/nemotron-3.5-super-vl:free"))
+        self.assertFalse(sb._same_model("gpt-oss-120b", "cloudflare/@cf/openai/gpt-oss-20b"))
+        self.assertFalse(sb._same_model("qwen2.5:7b", "qwen3:30b-a3b"))

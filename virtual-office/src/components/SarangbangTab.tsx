@@ -16,6 +16,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, sb, type ModelChoice, type SbFile, type SbAgent, type SbMessage, type SbModelGroup, type SbPersona, type SbRoom,
          type SbRoomRow, type SbStatRow, type SbSummaryRow } from '../api';
 import Icon from './Icon';
+import { CHARACTERS, faceIndex } from './AgentFace';
 import '../styles/sarangbang.css';
 
 export const NAME = '사랑방';      // 서버 sarangbang.NAME 과 같이 바꾼다
@@ -59,9 +60,11 @@ function Inline({ text }: { text: string }) {
     ? <b key={i}>{p.slice(2, -2)}</b> : <span key={i}>{p}</span>)}</>;
 }
 
-function Avatar({ a, size = 34 }: { a: Pick<SbAgent, 'name' | 'color'> | undefined; size?: number }) {
-  return <span className={`sb-av c${(a?.color ?? 0) % 6}`} style={{ width: size, height: size, fontSize: size * 0.42 }}
-               aria-hidden="true">{(a?.name ?? '?').slice(0, 1)}</span>;
+function Avatar({ a, size = 34 }: { a: (Pick<SbAgent, 'name' | 'color'> & { avatar?: number | null }) | undefined; size?: number }) {
+  // 사무실과 같은 전통 캐릭터 얼굴. 바탕은 에이전트 색(테마 변수)
+  return <span className={`sb-av face c${(a?.color ?? 0) % 6}`} style={{ width: size, height: size }} aria-hidden="true">
+    <img src={`/assets/avatars/face_${faceIndex(a?.name ?? '?', a?.avatar)}.png`} alt="" draggable={false} />
+  </span>;
 }
 
 export default function SarangbangTab({ notify }: Props) {
@@ -1056,6 +1059,7 @@ function AgentEditor({ agent, personas, notify, onCancel, onSaved }: {
   const [model, setModel] = useState<ModelChoice>({ provider: agent?.provider ?? 'router', model: agent?.model ?? 'gpt-oss-120b' });
   const [pick, setPick] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [avatar, setAvatar] = useState<number>(agent?.avatar ?? faceIndex(agent?.name || name || '새'));
 
   const choose = (k: string) => {
     // 프롬프트를 손대지 않았으면 새 페르소나의 기본 문구로 바꾼다
@@ -1065,7 +1069,7 @@ function AgentEditor({ agent, personas, notify, onCancel, onSaved }: {
   };
   const save = async () => {
     setSaving(true);
-    const body = { name, persona, prompt, provider: model.provider, model: model.model };
+    const body = { name, persona, prompt, provider: model.provider, model: model.model, avatar };
     const r = agent ? await sb.editAgent(agent.id, body) : await sb.newAgent(body);
     setSaving(false);
     if (!r || r.error) { notify('error', r?.error ?? '저장하지 못했습니다'); return; }
@@ -1082,6 +1086,18 @@ function AgentEditor({ agent, personas, notify, onCancel, onSaved }: {
       <div className="sb-panel-body">
         <label className="sb-label">이름</label>
         <input className="sb-field" value={name} maxLength={12} placeholder="예: 다온" onChange={e => setName(e.target.value)} />
+
+        <label className="sb-label">캐릭터</label>
+        <div className="pem-chars" role="radiogroup" aria-label="캐릭터">
+          {CHARACTERS.filter(c => !c.reserved).map(c => (
+            <button key={c.id} type="button" role="radio" aria-checked={avatar === c.id}
+              className={`pem-char ${avatar === c.id ? 'on' : ''}`} title={`${c.name} — ${c.desc}`}
+              onClick={() => setAvatar(c.id)}>
+              <img src={`/assets/avatars/face_${c.id}.png`} alt="" draggable={false} />
+              <span>{c.name}</span>
+            </button>
+          ))}
+        </div>
 
         <label className="sb-label">페르소나</label>
         <div className="sb-personas">

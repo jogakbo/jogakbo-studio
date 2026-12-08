@@ -1,9 +1,15 @@
 # 오피스 픽셀 아트 출처
 
-이 디렉터리의 스프라이트는 직접 그린 것이 아니라 가져온 것이다. 재배포 조건을
-지키기 위해 출처를 남긴다.
+이 디렉터리의 스프라이트 중 일부는 가져온 것이다. 재배포 조건을 지키기 위해 출처를 남긴다.
 
-## 가구 · 바닥 · 벽 · 카펫
+## 조각보가 그린 것 (MIT, 저장소와 같음)
+
+- 2026-12-08부터 바닥(`floors/floor_1..5`), 깔개(`carpets/*`), 가구(컴퓨터 `PC/*` 를 뺀 전부)는
+  조각보가 한옥풍으로 다시 그린 것이다: 서안, 사방탁자, 족자, 산수화, 일월오봉도 병풍, 태극선,
+  난초·대나무·매화·소나무 분재, 청사초롱, 옹기, 대바구니, 다기, 소반, 교자상, 보료, 방석, 장판·마루·박석.
+  `scripts/gen_office.py` 가 코드로 그린다. 크기와 이름은 아래 팩과 같게 두어 배치가 그대로 맞는다.
+
+## 가져온 것: 벽 · 컴퓨터 · 쓰지 않는 바닥(floor_0, floor_6..8)
 
 - 출처: [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)
   (`webview-ui/public/assets/`)
@@ -13,14 +19,14 @@
 MIT 는 저작권 고지와 라이선스 전문을 함께 배포할 것을 요구한다. 전문은 같은
 디렉터리의 `LICENSE-pixel-agents.txt` 에 두었다.
 
-## 캐릭터 (`characters/char_*.png`)
+## 캐릭터 (`characters/char_*.png`, `../avatars/face_*.png`)
 
-- 원본: [JIK-A-4 — MetroCity Free Topdown Character Pack](https://jik-a-4.itch.io/metrocity-free-topdown-character-pack)
-- 라이선스: **CC0 1.0 (Public Domain Dedication)**
-
-CC0 는 출처 표기를 요구하지 않지만 제작자가 "크레딧은 필수는 아니나 있으면
-고맙다"고 밝혀 두었으므로 남긴다. pixel-agents 가 이 팩을 다듬어 시트로 만든
-것을 그대로 가져왔다.
+- 2026-12-08부터 조각보가 직접 그린 한국 전통 복식 캐릭터 28종이다(임금·선비·유생·당상관·
+  상궁·아씨·보부상·스님 등). `scripts/gen_characters.py` 가 코드로 그리며, 목록은
+  `src/office/characters.json`. 0번(임금: 익선관·곤룡포)은 오케스트레이터 전용이다.
+- 라이선스: 저장소와 같다(MIT).
+- 그 전에는 JIK-A-4 MetroCity Free Topdown Character Pack(CC0)을 pixel-agents 가
+  시트로 다듬은 것을 썼다. 규격(아래 표)은 그 시트를 그대로 따른다.
 
 ## 스프라이트 시트 규격
 

@@ -83,8 +83,8 @@ export const ROOMS: RoomDef[] = [
   {
     dept: 'research_dept', label: '학술연구부',
     x: 1, y: 1, w: 18, h: 14,
-    floorPattern: 2, floorColor: '#3f4d69', wallColor: '#647aa0', accent: DEPT_COLORS.research_dept,
-    carpet: { x: 4, y: 9, w: 7, h: 4, color: '#5a86c0', variant: 0 },
+    floorPattern: 3, floorColor: '#dcae7c', wallColor: '#c4c6c0', accent: DEPT_COLORS.research_dept,
+    carpet: { x: 4, y: 9, w: 7, h: 4, color: '#e6d3a0', variant: 0 },
     doors: [[18, 8]],
     toMeeting: [[18, 8], [20, 8], [20, 24], [22, 24]],
     furniture: [
@@ -103,8 +103,8 @@ export const ROOMS: RoomDef[] = [
   {
     dept: 'finance_dept', label: '금융투자부',
     x: 1, y: 16, w: 18, h: 17,
-    floorPattern: 1, floorColor: '#5e4d2c', wallColor: '#8d7440', accent: DEPT_COLORS.finance_dept,
-    carpet: { x: 4, y: 25, w: 7, h: 5, color: '#c09140', variant: 1 },
+    floorPattern: 2, floorColor: '#e6c486', wallColor: '#d8c7a0', accent: DEPT_COLORS.finance_dept,
+    carpet: { x: 4, y: 25, w: 7, h: 5, color: '#d9c08a', variant: 1 },
     doors: [[18, 24]],
     toMeeting: [[18, 24], [20, 24], [22, 24]],
     furniture: [
@@ -125,8 +125,8 @@ export const ROOMS: RoomDef[] = [
   {
     dept: 'orchestration_dept', label: 'CEO실 · 회의실',
     x: 21, y: 1, w: 18, h: 32,
-    floorPattern: 4, floorColor: '#35594a', wallColor: '#4d7d64', accent: DEPT_COLORS.orchestration_dept,
-    carpet: { x: 26, y: 20, w: 8, h: 8, color: '#4aa377', variant: 2 },
+    floorPattern: 1, floorColor: '#eccd90', wallColor: '#cdbb93', accent: DEPT_COLORS.orchestration_dept,
+    carpet: { x: 26, y: 20, w: 8, h: 8, color: '#e9dcc0', variant: 2 },
     doors: [[21, 8], [38, 8], [21, 24], [38, 24]],
     // CEO 실에서 회의실로는 칸막이 문만 지나면 된다.
     toMeeting: [[29, 12], [29, 16]],
@@ -176,8 +176,8 @@ export const ROOMS: RoomDef[] = [
   {
     dept: 'dev_dept', label: '개발실',
     x: 41, y: 1, w: 18, h: 14,
-    floorPattern: 3, floorColor: '#5a4234', wallColor: '#8a6448', accent: DEPT_COLORS.dev_dept,
-    carpet: { x: 45, y: 9, w: 7, h: 4, color: '#c98a5b', variant: 0 },
+    floorPattern: 3, floorColor: '#cc996a', wallColor: '#d2bca4', accent: DEPT_COLORS.dev_dept,
+    carpet: { x: 45, y: 9, w: 7, h: 4, color: '#dcc79c', variant: 0 },
     doors: [[41, 8]],
     toMeeting: [[41, 8], [39, 8], [39, 24], [37, 24]],
     furniture: [
@@ -197,8 +197,8 @@ export const ROOMS: RoomDef[] = [
   {
     dept: 'content_dept', label: '콘텐츠생산부',
     x: 41, y: 16, w: 18, h: 17,
-    floorPattern: 2, floorColor: '#5a3a48', wallColor: '#86566b', accent: DEPT_COLORS.content_dept,
-    carpet: { x: 45, y: 25, w: 7, h: 5, color: '#c97a9e', variant: 1 },
+    floorPattern: 4, floorColor: '#e8c396', wallColor: '#d6c0bf', accent: DEPT_COLORS.content_dept,
+    carpet: { x: 45, y: 25, w: 7, h: 5, color: '#e8cbb4', variant: 1 },
     doors: [[41, 24]],
     toMeeting: [[41, 24], [39, 24], [37, 24]],
     furniture: [
@@ -219,8 +219,8 @@ export const ROOMS: RoomDef[] = [
 ];
 
 export const CORRIDOR = {
-  floorPattern: 1,
-  floorColor: '#2a333b',
+  floorPattern: 5,
+  floorColor: '#b3ab9a',
 };
 
 /* ── 타일맵 ──────────────────────────────────────────────────────────────
