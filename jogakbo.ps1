@@ -1,4 +1,4 @@
-﻿param([ValidateSet('start', 'stop', 'status')][string]$Action = 'start', [int]$Port = 9000, [switch]$NoBrowser)
+﻿[CmdletBinding()] param([ValidateSet('start', 'stop', 'status')][string]$Action = 'start', [int]$Port = 9000, [switch]$NoBrowser)
 # 조각보 켜기·끄기 (설치판). install.ps1 이 만든 .venv 의 Python 으로 서버(:Port)와 디스패처를 띄운다.
 # 화면은 서버가 직접 낸다(virtual-office/dist) — Node 는 필요 없다.
 $ErrorActionPreference = 'Stop'

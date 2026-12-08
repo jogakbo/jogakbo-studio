@@ -1,4 +1,4 @@
-﻿param([switch]$NoOllama, [switch]$NoShortcut, [switch]$NoStart, [switch]$Yes, [int]$Port = 9000)
+﻿[CmdletBinding()] param([switch]$NoOllama, [switch]$NoShortcut, [switch]$NoStart, [switch]$Yes, [int]$Port = 9000)
 # 조각보 스튜디오 설치 (Windows). 이 폴더 안에만 설치한다(.venv). 관리자 권한은 필요 없다.
 #   1 Python 3.11+ 확인(없으면 winget 으로 설치할지 묻는다)  2 .venv 와 패키지
 #   3 화면 파일 확인  4 Ollama(로컬 모델) 확인·설치 여부  5 바탕화면 바로 가기  6 켜기
@@ -29,6 +29,16 @@ function Find-Py {
     }
     return $null
 }
+# winget 은 WindowsApps 폴더에 있는데, 그 폴더가 PATH 에 없는 PC 가 있다(12-08 실측: App Installer 1.29 가
+# 깔려 있는데도 Get-Command 가 못 찾아 Python 설치를 권하지 못했다). 이름으로 못 찾으면 그 자리를 직접 본다.
+function Find-Winget {
+    $c = Get-Command winget -ErrorAction SilentlyContinue
+    if ($c) { return $c.Source }
+    $p = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path $p) { return $p }
+    return $null
+}
+$winget = Find-Winget
 
 Write-Host '조각보 스튜디오 설치' -ForegroundColor Cyan
 Write-Host "  설치 위치: $here"
@@ -36,9 +46,11 @@ Write-Host "  설치 위치: $here"
 Step 1 'Python 3.11 이상'
 $py = Find-Py
 if (-not $py) {
-    if ((Get-Command winget -ErrorAction SilentlyContinue) -and (Ask 'Python 3.11 이 없습니다. winget 으로 설치할까요?')) {
-        winget install -e --id Python.Python.3.11 --scope user --silent --accept-package-agreements --accept-source-agreements
-        $py = Find-Py
+    if ($winget -and (Ask 'Python 3.11 이 없습니다. winget 으로 설치할까요?')) {
+        & $winget install -e --id Python.Python.3.11 --scope user --silent --accept-package-agreements --accept-source-agreements
+        $py = Find-Py      # 새로 깐 Python 은 이 창의 PATH 에 아직 없다. Find-Py 가 설치 폴더를 직접 본다
+    } elseif (-not $winget) {
+        Write-Host '  winget(앱 설치 관리자)이 없어 자동으로 설치할 수 없습니다.' -ForegroundColor Yellow
     }
     if (-not $py) {
         Write-Host '  Python 3.11 이상을 https://www.python.org/downloads/ 에서 설치한 뒤 다시 실행해 주세요.' -ForegroundColor Yellow
@@ -71,9 +83,11 @@ Step 4 '로컬 모델(Ollama) - 선택'
 $ollama = (Get-Command ollama -ErrorAction SilentlyContinue) -or (Test-Path "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe")
 if ($ollama) {
     Write-Host '  설치돼 있습니다. 모델은 처음 설정 창에서 받습니다.'
-} elseif (-not $NoOllama -and (Get-Command winget -ErrorAction SilentlyContinue) -and
+} elseif (-not $NoOllama -and $winget -and
           (Ask 'Ollama(무료, 내 PC 에서 모델을 돌리는 프로그램)가 없습니다. 설치할까요? 없으면 API 키나 구독을 연결해 씁니다')) {
-    winget install -e --id Ollama.Ollama --silent --accept-package-agreements --accept-source-agreements
+    & $winget install -e --id Ollama.Ollama --silent --accept-package-agreements --accept-source-agreements
+    # winget 은 '이미 설치됨'·취소에도 0 이 아닌 코드를 낸다. 설치는 계속하고, 됐는지는 처음 설정 창이 다시 본다
+    if ($LASTEXITCODE) { Write-Host "  Ollama 설치가 끝나지 않았을 수 있습니다(winget 코드 $LASTEXITCODE). 나중에 https://ollama.com 에서 설치할 수 있습니다." -ForegroundColor Yellow }
 } else {
     Write-Host '  건너뜁니다. 나중에 https://ollama.com 에서 설치할 수 있습니다.'
 }
@@ -98,3 +112,4 @@ if ($NoStart) {
 }
 Write-Host ''
 Write-Host '설치를 마쳤습니다. 처음 켜면 "처음 설정" 창이 무엇이 준비됐는지 보여 줍니다.' -ForegroundColor Green
+exit 0      # 마지막 외부 명령(winget 등)의 코드가 설치 결과로 새지 않게
