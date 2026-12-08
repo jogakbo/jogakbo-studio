@@ -1,6 +1,8 @@
 # 공개 저장소(jogakbo/jogakbo-studio)의 '빈 Windows' 설치 시험. 원본은 studio 의 scripts/public/install-test.yml.
 # GitHub 의 깨끗한 Windows 러너에서 Python 을 숨기고, 설치판 zip 을 만들어 install.ps1 -Yes 를 끝까지 돌린다.
 # Python·Ollama 를 winget 으로 실제로 내려받아 까는지 본다(12-08 U18 의 남은 확인). 이 PC 의 자원은 쓰지 않는다.
+# 주의: powershell(5.1) 단계의 스크립트 본문은 ASCII 만 쓴다 — 러너가 BOM 없이 저장하면 한글이 깨져 구문 오류가 난다.
+#       실행 로그는 로그인해야 보이므로, 판단에 필요한 것은 ::notice 알림으로 남긴다.
 name: install-test
 on:
   push:
@@ -24,38 +26,52 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-      - name: 설치판 zip 만들기 (릴리스와 같은 방법)
+      - name: bundle zip (same as release)
         run: |
           cd virtual-office; npm ci; npm run build; cd ..
           python scripts/make_bundle.py --out dist-bundle
           Expand-Archive (Get-ChildItem dist-bundle/*.zip).FullName -DestinationPath C:/clean
-      - name: Python 숨기기
+      - name: winget (a normal Windows 10/11 PC has it; install only if the runner lacks it)
         shell: powershell
         run: |
-          # 러너에는 Python 이 여럿 깔려 있다. 설치판이 찾는 자리(py 런처, PATH, 사용자 폴더)에서 모두 치운다
+          $w = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+          $had = (Test-Path $w) -or [bool](Get-Command winget -ErrorAction SilentlyContinue)
+          if (-not $had) {
+            Install-PackageProvider -Name NuGet -Force -Scope CurrentUser | Out-Null
+            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -AllowClobber
+            Repair-WinGetPackageManager -Latest -Force
+          }
+          $now = (Test-Path $w) -or [bool](Get-Command winget -ErrorAction SilentlyContinue)
+          Write-Host "::notice title=winget::runner had winget: $had / after: $now"
+      - name: hide Python
+        shell: powershell
+        run: |
           foreach ($p in 'C:\Windows\py.exe', 'C:\Windows\pyw.exe') { if (Test-Path $p) { Remove-Item $p -Force } }
           $clean = "C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0;$env:LOCALAPPDATA\Microsoft\WindowsApps"
-          "PATH=$clean" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: 설치 (Python·Ollama 를 winget 으로)
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "PATH=$clean`n")
+      - name: install (Python and Ollama via winget)
         shell: powershell
         working-directory: C:/clean/jogakbo-studio
         run: |
-          "python 있음? " + [bool](Get-Command python -ErrorAction SilentlyContinue)
-          "py 있음?     " + [bool](Get-Command py -ErrorAction SilentlyContinue)
-          $w = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
-          "winget 이름? " + [bool](Get-Command winget -ErrorAction SilentlyContinue) + " / 자리? " + (Test-Path $w)
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Yes -NoShortcut -NoStart
-          if ($LASTEXITCODE) { throw "install.ps1 이 $LASTEXITCODE 로 끝났습니다" }
-      - name: 확인 (깔린 것, 켜기·끄기)
+          $py = [bool](Get-Command python -ErrorAction SilentlyContinue)
+          $pl = [bool](Get-Command py -ErrorAction SilentlyContinue)
+          Write-Host "::notice title=before install::python on PATH: $py / py launcher: $pl"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Yes -NoShortcut -NoStart *>&1 | Tee-Object -FilePath C:\install.log
+          $code = $LASTEXITCODE
+          $tail = (Get-Content C:\install.log -Tail 12 | Where-Object { $_.Trim() }) -join ' | '
+          Write-Host "::notice title=install.ps1 exit $code::$tail"
+          if ($code) { exit 1 }
+      - name: check (what got installed, start and stop)
         shell: powershell
         working-directory: C:/clean/jogakbo-studio
         run: |
           $py = '.venv\Scripts\python.exe'
-          if (-not (Test-Path $py)) { throw '.venv 가 없습니다' }
+          if (-not (Test-Path $py)) { Write-Host '::error::no .venv'; exit 1 }
           $v = & $py -c "import sys; print(sys.base_prefix, sys.version.split()[0])"
           $ollama = Test-Path "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
-          Write-Host "::notice title=빈 Windows 설치::Python $v / Ollama 설치됨 $ollama"
+          Write-Host "::notice title=installed::Python $v / Ollama: $ollama"
           powershell -NoProfile -ExecutionPolicy Bypass -File .\jogakbo.ps1 start -NoBrowser
-          if ($LASTEXITCODE) { Get-Content logs\server.err.log -Tail 30; throw '켜지지 않았습니다' }
-          (Invoke-WebRequest http://127.0.0.1:9000/ -UseBasicParsing).StatusCode
+          if ($LASTEXITCODE) { $e = (Get-Content logs\server.err.log -Tail 10) -join ' | '; Write-Host "::error::start failed: $e"; exit 1 }
+          $s = (Invoke-WebRequest http://127.0.0.1:9000/ -UseBasicParsing).StatusCode
           powershell -NoProfile -ExecutionPolicy Bypass -File .\jogakbo.ps1 stop
+          Write-Host "::notice title=start/stop::page $s"
