@@ -43,16 +43,18 @@ jobs:
           }
           $now = (Test-Path $w) -or [bool](Get-Command winget -ErrorAction SilentlyContinue)
           Write-Host "::notice title=winget::runner had winget: $had / after: $now"
-      - name: hide Python
+      - name: hide Python launcher
         shell: powershell
         run: |
-          foreach ($p in 'C:\Windows\py.exe', 'C:\Windows\pyw.exe') { if (Test-Path $p) { Remove-Item $p -Force } }
-          $clean = "C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0;$env:LOCALAPPDATA\Microsoft\WindowsApps"
-          [IO.File]::AppendAllText($env:GITHUB_ENV, "PATH=$clean`n")
+          foreach ($p in 'C:/Windows/py.exe', 'C:/Windows/pyw.exe') { if (Test-Path $p) { Remove-Item $p -Force } }
       - name: install (Python and Ollama via winget)
         shell: powershell
         working-directory: C:/clean/jogakbo-studio
         run: |
+          # The runner re-adds its own Python (setup-python, toolcache) to PATH before every step,
+          # so a PATH written to GITHUB_ENV does not stick (12-09 first run found Python 3.11.9 from toolcache).
+          # Strip PATH here, in the same process that starts install.ps1.
+          $env:PATH = "C:/Windows/system32;C:/Windows;C:/Windows/System32/Wbem;C:/Windows/System32/WindowsPowerShell/v1.0;" + (Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps')
           $py = [bool](Get-Command python -ErrorAction SilentlyContinue)
           $pl = [bool](Get-Command py -ErrorAction SilentlyContinue)
           Write-Host "::notice title=before install::python on PATH: $py / py launcher: $pl"
