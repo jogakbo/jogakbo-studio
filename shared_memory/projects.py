@@ -106,13 +106,25 @@ _WORD = re.compile(r"[0-9A-Za-z가-힣]+")
 # 하면서 서버도 같은 검증을 해야 했고, 목록을 양쪽에 두면 "UI 로 고친
 # 계획만 검증을 빠져나가는" 상태가 된다. 데이터를 다루는 쪽에 둔다.
 ORCHESTRATOR = "orchestration_dept"
+# 12-09: 부서를 사용자가 꾸린다. 목록의 정본은 departments/<id>/ 폴더다
+# (shared_memory/departments.py). 옛 다섯 개는 폴더가 없을 때의 기본값으로만 남긴다.
 KNOWN_DEPTS = ("research_dept", "dev_dept", "content_dept",
                "finance_dept", "orchestration_dept")
 
 
+def known_depts() -> tuple[str, ...]:
+    """지금 있는 부서 id. 부서 폴더를 못 읽으면 옛 기본 다섯."""
+    try:
+        import departments
+        got = tuple(departments.ids())
+        return got or KNOWN_DEPTS
+    except Exception:  # noqa: BLE001
+        return KNOWN_DEPTS
+
+
 def sanitize_deliverable(d: dict, fallback_id: str) -> dict:
     """산출물 한 건을 규칙에 맞게 다듬는다. _do_plan 과 같은 자다."""
-    dept = d.get("dept") if d.get("dept") in KNOWN_DEPTS else ORCHESTRATOR
+    dept = d.get("dept") if d.get("dept") in known_depts() else ORCHESTRATOR
     return {
         "id": str(d.get("id") or fallback_id),
         "title": str(d.get("title") or fallback_id)[:80],

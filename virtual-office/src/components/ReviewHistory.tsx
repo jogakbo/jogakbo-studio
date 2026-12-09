@@ -11,6 +11,7 @@
  */
 import { useMemo, useState } from 'react';
 import { deptLabels, type ProjectRow, type ProjectStep } from '../api';
+import { deptName } from '../departments';
 
 interface Bucket {
   id: string;
@@ -132,7 +133,7 @@ export default function ReviewHistory({ p }: { p: ProjectRow }) {
               <button className="rh-head" onClick={() => setOpen(isOpen ? null : b.id)}>
                 <span className={`rh-state ${state.cls}`}>{state.label}</span>
                 <span className="rh-title">{b.title}</span>
-                <span className="rh-dept">{deptLabels[b.dept] ?? b.dept}</span>
+                <span className="rh-dept">{deptName(b.dept)}</span>
                 <span className="rh-chev">{isOpen ? '▾' : '▸'}</span>
               </button>
 
@@ -153,7 +154,7 @@ export default function ReviewHistory({ p }: { p: ProjectRow }) {
                   {b.reviews.map((r, i) => (
                     <span key={i}
                       className={`rh-dot ${r.ok ? 'ok' : 'no'} ${r.phase === 'review2' ? 'second' : ''}`}
-                      title={`${r.phase === 'review2' ? '2차 오케스트레이션' : `1차 ${deptLabels[r.dept] ?? r.dept}`} — ${r.score}점`}>
+                      title={`${r.phase === 'review2' ? '2차 오케스트레이션' : `1차 ${deptName(r.dept)}`} — ${r.score}점`}>
                       {r.score >= 0 ? r.score : '—'}
                     </span>
                   ))}
@@ -183,7 +184,7 @@ export default function ReviewHistory({ p }: { p: ProjectRow }) {
                       <div className="rh-detail-h">
                         마지막 반려 —{' '}
                         {lastReject.phase === 'review2'
-                          ? '2차 오케스트레이션' : `1차 ${deptLabels[lastReject.dept] ?? lastReject.dept}`}
+                          ? '2차 오케스트레이션' : `1차 ${deptName(lastReject.dept)}`}
                         {' '}{lastReject.score}점
                       </div>
                       <pre className="rh-note">{lastReject.note}</pre>

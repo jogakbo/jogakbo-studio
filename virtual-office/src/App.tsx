@@ -55,6 +55,7 @@ import { trashChanged } from './components/trashEvent';
 import { C } from './theme';
 import BrandMark from './components/BrandMark';
 import { getThemePref, setThemePref, type ThemePref } from './theme';
+import { deptName, loadDepartments, useDepartments } from './departments';
 
 const themePref: ThemePref = getThemePref();
 const NEXT_THEME: Record<ThemePref, ThemePref> = { dark: 'light', light: 'system', system: 'dark' };
@@ -333,6 +334,9 @@ function ChatBody({ text, role }: { text: string; role: ChatMsg['role'] }) {
 
 /* ═══════════════════════════════════════════════════════════ */
 function MainScreen() {
+  // 부서 목록이 바뀌면(만들기·이름 고치기·없애기) 화면 전체를 다시 그린다 —
+  // 이름표(deptLabels)·색 표를 제자리에서 고치므로 그것만으로는 다시 그려지지 않는다.
+  useDepartments();
   const [agents,      setAgents]      = useState<AgentSummary[]>([]);
   const [messages,    setMessages]    = useState<ChatMsg[]>(loadChatHistory);
   const [brief, setBrief] = useState<{ text: string; at: number } | null>(null);
@@ -670,7 +674,10 @@ function MainScreen() {
   }, [sidebarW]);
 
   useEffect(() => {
-    const fetchAgents = () => api.listAgents().then(d => setAgents(d?.agents ?? [])).catch(() => {});
+    const fetchAgents = () => {
+      void loadDepartments();
+      return api.listAgents().then(d => setAgents(d?.agents ?? [])).catch(() => {});
+    };
     const fetchHealth = () =>
       fetch('/api/health').then(r => r.json()).then(d => {
         setBackendOk(d.server?.ok ?? false);
@@ -760,7 +767,7 @@ function MainScreen() {
         setTimeout(() => window.dispatchEvent(new CustomEvent('mt:open-project', { detail: prj })), 120);
       };
       const title = ref.experiment_run ? `실험 ${ref.experiment_run}`
-        : ref.codetask_run ? `코드 작업 ${ref.codetask_run}` : `${deptLabels[e.sender] ?? e.sender} 알림`;
+        : ref.codetask_run ? `코드 작업 ${ref.codetask_run}` : `${deptName(e.sender)} 알림`;
       return () => setNotifDetail({ title, text: e.payload ?? '' });
     };
     /** 알림 한 줄에 실을 첫 줄. "개발부 보고" 만으로는 무슨 보고인지 모른다(12-09). */
@@ -794,7 +801,7 @@ function MainScreen() {
           });
           toast(n, catchUp);
         } else if (isDone) {
-          const n: Notification = { id: `notif-${e.event_id}`, type: 'success', message: `${deptLabels[e.sender] ?? e.sender} 보고 — ${headLine(p)}`, time: new Date(e.timestamp ?? Date.now()), read: false, link: routeFor(e) };
+          const n: Notification = { id: `notif-${e.event_id}`, type: 'success', message: `${deptName(e.sender)} 보고 — ${headLine(p)}`, time: new Date(e.timestamp ?? Date.now()), read: false, link: routeFor(e) };
           setNotifications(prev => {
             if (notifSeenRef.current.dismissed.includes(n.id)) return prev;   // 지운 것은 다시 만들지 않는다
             if (prev.some(x => x.id === n.id)) return prev;
@@ -1021,8 +1028,8 @@ function MainScreen() {
       return;
     }
 
-    const deptName = deptLabels[targetDept] ?? targetDept;
-    pushMsg({ role: 'assistant', sender: deptName, text: `… ${deptName}에 지시를 전달하는 중` });
+    const targetName = deptName(targetDept);
+    pushMsg({ role: 'assistant', sender: targetName, text: `… ${targetName}에 지시를 전달하는 중` });
 
     try {
       const res = await fetch('/api/workflow/run', {
@@ -1032,15 +1039,15 @@ function MainScreen() {
       });
       if (res.ok) {
         const data = await res.json();
-        const resultText = data.result ?? data.message ?? `${deptLabels[targetDept] ?? targetDept}에 넘겼어요. 진행은 왼쪽 태스크 현황에서 보입니다.`;
+        const resultText = data.result ?? data.message ?? `${deptName(targetDept)}에 넘겼어요. 진행은 왼쪽 태스크 현황에서 보입니다.`;
         setMessages(prev => {
           const copy = [...prev];
           const last = copy[copy.length - 1];
           copy[copy.length - 1] = { ...last, text: resultText };
           return copy;
         });
-        setToasts(prev => [...prev.slice(-4), { id: uid('t'), type: 'success' as const, message: `✓ ${deptLabels[targetDept] ?? targetDept} 태스크 완료` }]);
-        pushNotif('success', `✓ ${deptLabels[targetDept] ?? targetDept} 응답 완료`, () => setActiveTab('main'));
+        setToasts(prev => [...prev.slice(-4), { id: uid('t'), type: 'success' as const, message: `✓ ${deptName(targetDept)} 태스크 완료` }]);
+        pushNotif('success', `✓ ${deptName(targetDept)} 응답 완료`, () => setActiveTab('main'));
         // 태스크 목록 새로고침
         refreshTasks();
       } else {
@@ -1605,7 +1612,7 @@ function MainScreen() {
           agents={agents}
           cycleStatus={cycleStatus}
           onOpenProjects={() => setActiveTab('projects')}
-          onAgentsChanged={() => api.listAgents().then(d => setAgents(d?.agents ?? []))}
+          onAgentsChanged={() => { void loadDepartments(); api.listAgents().then(d => setAgents(d?.agents ?? [])); }}
           // **한 번짜리.** 입력창을 그 부서에 묶지 않는다 — 묶으면 보보로
           // 돌아올 길이 없다(대화 상대 피커를 없앴다).
           onDeptChat={(d, msg) => { setActiveTab('main'); setTimeout(() => send(msg, d), 100); }}
@@ -1710,7 +1717,7 @@ function MainScreen() {
                 return acc;
               }, {})).slice(0, 3).map(g => (
               <div key={`${g.dept}|${g.doing}`} className="hs-status-doing">
-                <span className="hs-status-doing-who">{deptLabels[g.dept] ?? g.dept}{g.n > 1 ? ` · ${g.n}명` : ''}</span>
+                <span className="hs-status-doing-who">{deptName(g.dept)}{g.n > 1 ? ` · ${g.n}명` : ''}</span>
                 <span className="hs-status-doing-what">{g.doing}</span>
               </div>
             ))}

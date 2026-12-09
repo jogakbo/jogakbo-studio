@@ -7,6 +7,7 @@
   GET  /api/agents
   GET  /api/agents/:id
   PATCH /api/agents/:id
+  GET/POST /api/departments · PATCH/DELETE /api/departments/:id  (부서 — 12-09)
   GET  /api/events
   GET  /api/events/stream  (SSE)
   POST /api/workflow/trigger
@@ -697,6 +698,7 @@ import notify
 import file_proposals
 import projects
 import trash
+import departments
 import usage_log
 
 
@@ -994,6 +996,44 @@ def _clean_avatar(agent: dict, v) -> int | None:
     except (TypeError, ValueError):
         return None
     return n if 1 <= n < _char_count() else None
+
+
+def _move_agent(agent: dict, to_dept: str) -> tuple[dict | None, int, str]:
+    """에이전트를 다른 부서로 옮긴다 → (에이전트, 상태 코드, 사유).
+
+    부서 소속은 **폴더**다 — 디스패처(_dept_agents)·러너(_who)·화면이 모두
+    departments/<부서>/agents/*.json 을 읽는다. 그래서 파일을 새 부서 폴더로
+    옮기고, 파일 안의 department 키도 같이 고친다(옛 저장분에 남아 있다).
+    """
+    src = agent.get("department", "")
+    if _is_orchestrator(agent):
+        return None, 400, "오케스트레이션부 총괄은 옮길 수 없습니다"
+    if not departments.exists(to_dept):
+        return None, 400, "옮길 부서가 없습니다"
+    if to_dept == "orchestration_dept":
+        return None, 400, "오케스트레이션부에는 총괄 한 명만 둡니다"
+    if to_dept == src:
+        return None, 400, "이미 그 부서에 있습니다"
+    # 일은 부서 단위로 집어 간다. 그 부서 일이 도는 중이면 옮기지 않는다 —
+    # 도는 일의 담당자가 중간에 다른 부서 사람이 되면 기록이 어긋난다.
+    busy = [t for t in task_queue.list_tasks("in_progress")
+            if t.get("target_dept") == src and not task_queue.is_stale(t)]
+    if busy or str(agent.get("status") or "Idle") != "Idle":
+        return None, 409, "지금 일하는 중인 부서의 팀원입니다. 일이 끝난 뒤 옮겨 주세요"
+    old = Path(agent["_file"])
+    dst_dir = DEPARTMENTS_DIR / to_dept / "agents"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    new = dst_dir / old.name
+    if new.exists():
+        new = dst_dir / f"{agent['agent_id']}.json"
+    if new.exists():
+        return None, 409, "옮길 부서에 같은 이름의 파일이 있습니다"
+    agent["department"] = to_dept
+    save = {k: v for k, v in agent.items() if not k.startswith("_")}
+    new.write_text(json.dumps(save, ensure_ascii=False, indent=2), encoding="utf-8")
+    old.unlink()
+    agent["_file"] = str(new)
+    return agent, 200, ""
 
 
 def _get_agent(agent_id: str) -> dict | None:
@@ -2139,6 +2179,12 @@ class Handler(BaseHTTPRequestHandler):
                 },
             })
 
+        # ── GET /api/departments  (부서 목록 — 정본은 departments/<id>/department_manifest.json)
+        elif path == "/api/departments":
+            _json_resp(self, 200, {"departments": departments.listing(),
+                                   "palette": departments.PALETTE,
+                                   "max": departments.MAX_DEPTS})
+
         # ── GET /api/agents
         elif path == "/api/agents":
             agents = _load_all_agents()
@@ -2972,6 +3018,23 @@ class Handler(BaseHTTPRequestHandler):
                 return
             _json_resp(self, 200, {"ok": workspace_store.remove(rest[0], rest[1])})
 
+        # ── DELETE /api/departments/<id>  (부서 → 휴지통, 딸린 에이전트도 같이)
+        elif path.startswith("/api/departments/"):
+            dept_id = path[len("/api/departments/"):]
+            why = departments.can_remove(dept_id)
+            if why:
+                _json_resp(self, 404 if why == "없는 부서입니다" else 400, {"error": why})
+                return
+            try:
+                moved, _ = trash.move([{"kind": "department", "id": dept_id}], self._origin())
+            except Exception as e:  # noqa: BLE001
+                _json_resp(self, 500, {"error": str(e)})
+                return
+            if not moved:
+                _json_resp(self, 500, {"error": "휴지통으로 옮기지 못했습니다"})
+                return
+            _json_resp(self, 200, {"ok": True, "deleted": dept_id, "trashed": moved[0]})
+
         elif path.startswith("/api/projects/"):
             # 프로젝트도 휴지통으로. 전에는 여기서 바로 지웠다(기록·이벤트).
             # 이벤트는 휴지통이 같이 옮겨 두었다가 되살릴 때 돌려놓는다.
@@ -3035,7 +3098,21 @@ class Handler(BaseHTTPRequestHandler):
         if self._blocked(path):
             return
 
-        if path.startswith("/api/agents/"):
+        # ── PATCH /api/departments/<id>  {name?, work?, color?, tier?, order?, checks?}
+        if path.startswith("/api/departments/"):
+            dept_id = path[len("/api/departments/"):]
+            body = self._read_body() or {}
+            patch = {k: body[k] for k in ("name", "work", "color", "tier", "order", "checks") if k in body}
+            if not patch:
+                _json_resp(self, 400, {"error": "고칠 것이 없습니다"})
+                return
+            d, err = departments.update(dept_id, patch)
+            if err:
+                _json_resp(self, 404 if err == "없는 부서입니다" else 400, {"error": err})
+                return
+            _json_resp(self, 200, {"ok": True, "department": d})
+
+        elif path.startswith("/api/agents/"):
             agent_id = path.split("/api/agents/")[1]
             agent = _get_agent(agent_id)
             if not agent:
@@ -3637,7 +3714,7 @@ class Handler(BaseHTTPRequestHandler):
                 mc = dict(providers.config().get("model_choice") or {})
                 if scope == "default":
                     mc["default"] = choice
-                elif sid in projects.KNOWN_DEPTS:
+                elif sid in projects.known_depts():
                     mc["dept"] = {**(mc.get("dept") or {}), sid: choice}
                 else:
                     _json_resp(self, 400, {"ok": False, "error": f"없는 부서: {sid}"})
@@ -3797,12 +3874,34 @@ class Handler(BaseHTTPRequestHandler):
                 "bridge_updated":  False,
             })
 
+        # ── POST /api/departments  {name, work?, color?, tier?}  (id 는 서버가 만든다)
+        elif path == "/api/departments":
+            d, err = departments.create(self._read_body() or {})
+            if err:
+                _json_resp(self, 400, {"error": err})
+                return
+            _json_resp(self, 200, {"ok": True, "department": d})
+
+        # ── POST /api/agents/<id>/move  {department}  (다른 부서로 옮기기)
+        elif path.startswith("/api/agents/") and path.endswith("/move"):
+            agent_id = path[len("/api/agents/"):-len("/move")]
+            agent = _get_agent(agent_id)
+            if not agent:
+                _json_resp(self, 404, {"error": "없는 에이전트입니다"})
+                return
+            moved, code, why = _move_agent(agent, str((self._read_body() or {}).get("department", "")))
+            if why:
+                _json_resp(self, code, {"error": why})
+                return
+            _json_resp(self, 200, {"ok": True,
+                                   "agent": {k: v for k, v in moved.items() if not k.startswith("_")}})
+
         elif path == "/api/agents":
             body = self._read_body()
             agent_id = f"agent_{uuid.uuid4().hex[:8]}"          # 받은 id 는 쓰지 않는다(파일 이름이 된다)
             dept_id  = str(body.get("department", ""))
             import re as _re
-            if not _re.fullmatch(r"[a-z_]+_dept", dept_id) or not (DEPARTMENTS_DIR / dept_id).is_dir():
+            if not _re.fullmatch(r"[a-z0-9_]+_dept", dept_id) or not departments.exists(dept_id):
                 _json_resp(self, 400, {"error": "부서를 골라 주세요"})
                 return
             if dept_id == "orchestration_dept":

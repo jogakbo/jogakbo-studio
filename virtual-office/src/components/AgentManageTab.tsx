@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { pollInterval } from '../poll';
 import { AgentSummary, AgentDetail, deptLabels, api, type DialogueEntry } from '../api';
-import { deptColor, deptTint } from '../deptTheme';
+import { deptColor, deptTint, DEPT_PALETTE } from '../deptTheme';
+import { deptName, useDepartments, deptApi, deptLimit, SYSTEM_DEPT, type DeptInfo } from '../departments';
 import AgentChat from './AgentChat';
 import Icon from './Icon';
 import AgentFace, { CHARACTERS, KING, faceIndex } from './AgentFace';
@@ -86,6 +87,8 @@ const DISK_COLOR: Record<string, string> = {
  * 과 팀장 프롬프트 기준). 전에는 「심층 인사이트를 제공합니다」 「고품질 콘텐츠를
  * 기획하는 창의적 에이전트」 같은 소개 문구였다 — 어느 회사 어느 부서에 붙여도
  * 맞는 말이라 아무것도 알려 주지 않는다. 역할 이름도 영어 직함에서 우리말로. */
+/* 12-09: 부서는 사용자가 꾸린다(departments.ts). 이 표는 옛 다섯 부서의 아이콘·
+ * 한 줄 역할만 남긴다. 사용자가 만든 부서는 이름 첫 글자와 '하는 일' 을 쓴다. */
 const DEPT_META: Record<string, { icon: string; role: string; desc: string }> = {
   orchestration_dept: { icon: '오', role: '총괄 · 일 나누기',   desc: '내 지시를 부서별 일로 나눠 맡기고, 결과를 모아 한 장으로 보고합니다.' },
   research_dept:      { icon: '연', role: '조사 · 분석',        desc: '논문과 웹 자료를 찾아 읽고, 근거를 붙여 정리해 금융·콘텐츠부에 넘깁니다.' },
@@ -104,12 +107,12 @@ const ROLE_KO: Record<string, string> = {
 };
 const roleKo = (r: string) => ROLE_KO[(r || '').trim().toLowerCase()] ?? r;
 
-const DEPT_ORDER = ['orchestration_dept', 'research_dept', 'dev_dept', 'finance_dept', 'content_dept'];
-
-/** 부서 이름. 정본에 없으면 id 를 그대로 — 조용히 빈 칸을 남기면
- *  "부서가 사라졌다" 로 읽힌다. */
-function deptName(id: string): string {
-  return deptLabels[id] ?? id;
+/** 부서의 아이콘·한 줄 역할. 옛 부서는 표에서, 새 부서는 이름과 하는 일에서. */
+function metaOf(d: DeptInfo | undefined, id: string): { icon: string; role: string } {
+  const m = DEPT_META[id];
+  if (m) return { icon: m.icon, role: m.role };
+  const name = d?.name ?? deptName(id);
+  return { icon: name.slice(0, 1) || '·', role: d?.work ? d.work.split(/[,，·]/)[0].trim() : '' };
 }
 
 /** 오늘이면 시:분, 아니면 월/일 시:분. 시각만 있으면 며칠에 걸친 줄이
@@ -156,11 +159,196 @@ const ROLE_CHOICES = Object.keys(ROLE_KO)
   .filter(k => k !== 'master orchestrator')
   .map(k => ({ value: k.replace(/\b\w/g, c => c.toUpperCase()).replace('Qa ', 'QA '), label: ROLE_KO[k] }));
 
-/** 새 에이전트의 기본 역할 — 그 부서에서 실제로 쓰는 사람. */
+/* 부서가 자유로워지면서(12-09) 역할을 **세 갈래로 묶어** 보인다 — 러너가 실제로
+ * 가르는 것도 이 셋이다(_who: maker · reviewer=QA Engineer · lead=Project Manager).
+ * 값은 영어 그대로 둔다. 바꾸면 옛 에이전트의 검토자·팀장 선택이 조용히 바뀐다. */
+const ROLE_GROUPS: { label: string; values: string[] }[] = [
+  { label: '쓰는 사람', values: ROLE_CHOICES.map(r => r.value).filter(v => v !== 'QA Engineer' && v !== 'Project Manager') },
+  { label: '검토하는 사람', values: ['QA Engineer'] },
+  { label: '팀장', values: ['Project Manager'] },
+];
+
+/** 새 에이전트의 기본 역할 — 그 부서에서 실제로 쓰는 사람. 새 부서는 '글'. */
 const DEFAULT_ROLE: Record<string, string> = {
   research_dept: 'Research Crawler', dev_dept: 'Software Engineer',
   finance_dept: 'Financial Analyst', content_dept: 'Content Writer',
 };
+const defaultRole = (d: string) => DEFAULT_ROLE[d] ?? 'Content Writer';
+
+/* ── 부서 만들기·고치기 창 (12-09) ──
+ * 이름 · 하는 일(계획 단계가 이걸 보고 산출물을 맡긴다) · 색(테마 팔레트 중에서). */
+function DeptEditModal({ dept, onClose }: { dept: DeptInfo | null; onClose: (changed?: boolean) => void }) {
+  const isNew = !dept;
+  const depts = useDepartments();
+  const used = new Set(depts.map(d => d.color));
+  const [name, setName] = useState(dept?.name ?? '');
+  const [work, setWork] = useState(dept?.work ?? '');
+  const [color, setColor] = useState<number>(
+    dept?.color ?? (DEPT_PALETTE.findIndex((_, i) => !used.has(i)) + 1 || 6) - 1);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const save = async () => {
+    if (!name.trim()) { setError('부서 이름을 적어 주세요.'); return; }
+    setSaving(true);
+    setError('');
+    const r = isNew
+      ? await deptApi.create({ name: name.trim(), work: work.trim(), color })
+      : await deptApi.update(dept!.id, { name: name.trim(), work: work.trim(), color });
+    setSaving(false);
+    if (r.ok) onClose(true);
+    else setError('저장하지 못했어요 — ' + (r.error ?? '서버가 이유를 알려 주지 않았습니다'));
+  };
+
+  const c = DEPT_PALETTE[color] ?? DEPT_PALETTE[0];
+  return (
+    <div className="pem-bg" onClick={() => onClose()}>
+      <div className="pem-modal" role="dialog" aria-label={isNew ? '새 부서' : '부서 고치기'}
+           onClick={e => e.stopPropagation()}>
+        <div className="pem-header" style={{ borderBottomColor: c }}>
+          <span className="am-card-ico" style={{ borderColor: c, color: c }}>{name.trim().slice(0, 1) || '·'}</span>
+          <div>
+            <div className="pem-title">{isNew ? '새 부서' : '부서 고치기'}</div>
+            <div className="pem-sub">
+              {dept?.system ? '총괄 부서 — 이름과 하는 일은 고칠 수 있고, 없앨 수는 없습니다'
+                : '부서를 만든 뒤 「에이전트 추가」 로 팀원을 넣으세요'}
+            </div>
+          </div>
+          <button className="pem-close" onClick={() => onClose()}><Icon name="close" size={14} /></button>
+        </div>
+        <div className="pem-body">
+          <div className="pem-row">
+            <label className="pem-label">이름 <span className="pem-hint">{name.length}/20자</span></label>
+            <input className="pem-input" value={name} maxLength={20} autoFocus
+              placeholder="예: 브랜드디자인부"
+              onChange={e => setName(e.target.value)} />
+          </div>
+          <div className="pem-row">
+            <label className="pem-label">
+              하는 일 <span className="pem-hint">프로젝트 계획 때 오케스트레이터가 이걸 보고 일을 맡깁니다</span>
+            </label>
+            <textarea className="pem-textarea" rows={3} value={work} maxLength={200}
+              placeholder="예: 로고, 배너, 화면 시안"
+              onChange={e => setWork(e.target.value)} />
+          </div>
+          <div className="pem-row">
+            <label className="pem-label">색</label>
+            <div className="am-color-pick" role="radiogroup" aria-label="부서 색">
+              {DEPT_PALETTE.map((hex, i) => (
+                <button key={i} type="button" role="radio" aria-checked={color === i}
+                  aria-label={`색 ${i + 1}${used.has(i) && dept?.color !== i ? ' (다른 부서가 쓰는 중)' : ''}`}
+                  className={`am-color-dot ${color === i ? 'on' : ''}`}
+                  style={{ background: hex }}
+                  onClick={() => setColor(i)} />
+              ))}
+            </div>
+          </div>
+          {error && <div className="pem-error">{error}</div>}
+        </div>
+        <div className="pem-footer">
+          <button className="pem-cancel" onClick={() => onClose()}>취소</button>
+          <button className="pem-save" onClick={save} disabled={saving} style={{ background: c }}>
+            {saving ? '저장하는 중…' : isNew ? '부서 만들기' : '저장'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* 에이전트 편집 — 부서별로 묶은 목록(12-09).
+ *
+ * 비평 보고서 정리안 A: 에이전트를 다루는 창은 PersonaEditModal 하나다. 여기는
+ * 고르는 곳이다 — 누가 어느 부서에 있는지 한눈에 보고, 고르면 편집 창이 열린다.
+ * 다른 부서로 옮기기도 여기서 한다(폴더째 옮김: POST /api/agents/<id>/move).
+ * 총괄은 옮길 수 없고, 일하는 중인 부서의 팀원은 서버가 거절한다. */
+function AgentPickModal({ agents, depts, onEdit, onClose }: {
+  agents: AgentSummary[];
+  depts: DeptInfo[];
+  onEdit: (agentId: string) => void;
+  onClose: (changed?: boolean) => void;
+}) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [changed, setChanged] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(changed); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, changed]);
+
+  const targets = depts.filter(d => !d.system);
+  const move = async (a: AgentSummary, to: string) => {
+    if (!to || to === a.department) return;
+    if (!confirm(`${a.character_name} 님을 ${deptName(a.department)}에서 ${deptName(to)}(으)로 옮길까요?`)) return;
+    setBusy(a.agent_id);
+    setError('');
+    const r = await deptApi.moveAgent(a.agent_id, to);
+    setBusy('');
+    if (!r.ok) { setError(`${a.character_name} — 옮기지 못했습니다: ${r.error}`); return; }
+    setChanged(true);
+  };
+
+  return (
+    <div className="pem-bg" onClick={() => onClose(changed)}>
+      <div className="pem-modal am-pick" role="dialog" aria-label="에이전트 편집"
+           onClick={e => e.stopPropagation()}>
+        <div className="pem-header">
+          <div>
+            <div className="pem-title">에이전트 편집</div>
+            <div className="pem-sub">고르면 편집 창이 열립니다. 부서 칸에서 다른 부서로 옮길 수 있습니다.</div>
+          </div>
+          <button className="pem-close" onClick={() => onClose(changed)}><Icon name="close" size={14} /></button>
+        </div>
+        <div className="pem-body">
+          {error && <div className="pem-error" role="alert">{error}</div>}
+          {depts.map(d => {
+            const list = agents.filter(a => a.department === d.id);
+            const color = deptColor(d.id);
+            return (
+              <div key={d.id} className="am-pick-group">
+                <div className="am-pick-head" style={{ color }}>{d.name}<span>{list.length}명</span></div>
+                {list.length === 0 && <div className="am-pick-empty">에이전트 없음</div>}
+                {list.map(a => {
+                  const king = d.id === SYSTEM_DEPT && /orchestrator/i.test(a.role ?? '');
+                  return (
+                    <div key={a.agent_id} className="am-pick-row">
+                      <button className="am-pick-who" onClick={() => onEdit(a.agent_id)}
+                              title={`${a.character_name} 편집`}>
+                        <AgentFace name={a.character_name} avatar={a.avatar} color={color} size={24} />
+                        <span className="am-member-name">{a.character_name}</span>
+                        <span className="am-member-role">{roleKo(a.role)}</span>
+                      </button>
+                      {king
+                        ? <span className="am-pick-note">총괄 — 옮길 수 없음</span>
+                        : (
+                          <select className="pem-input am-pick-move" value={a.department}
+                                  disabled={busy === a.agent_id}
+                                  aria-label={`${a.character_name} 부서 옮기기`}
+                                  onChange={e => void move(a, e.target.value)}>
+                            {targets.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                          </select>
+                        )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+        <div className="pem-footer">
+          <button className="pem-cancel" onClick={() => onClose(changed)}>닫기</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (updated?: AgentDetail) => void }) {
   const isNew = !agent.agent_id;
@@ -174,7 +362,8 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
     preferred_model: agent.preferred_model ?? '',
     avatar: isKing ? KING : faceIndex(agent.character_name ?? '', agent.avatar),
   });
-  const [dept, setDept] = useState(agent.department || 'research_dept');
+  const depts = useDepartments();
+  const [dept, setDept] = useState(agent.department || (depts.find(d => !d.system)?.id ?? ''));
   const [showChars, setShowChars] = useState(isNew);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -207,7 +396,7 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
   };
 
   const deptId = isNew ? dept : (agent.department ?? 'orchestration_dept');
-  const meta = DEPT_META[deptId] ?? DEPT_META['orchestration_dept'];
+  const meta = metaOf(depts.find(d => d.id === deptId), deptId);
   const color = deptColor(deptId);
 
   return (
@@ -229,12 +418,14 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
               <select className="pem-input" value={dept} onChange={e => {
                 const next = e.target.value;
                 // 역할을 아직 안 건드렸으면 그 부서의 일하는 역할로 맞춘다.
-                setForm(f => (f.role === DEFAULT_ROLE[dept] ? { ...f, role: DEFAULT_ROLE[next] ?? f.role } : f));
+                setForm(f => (f.role === defaultRole(dept) ? { ...f, role: defaultRole(next) } : f));
                 setDept(next);
               }}>
-                {DEPT_ORDER.filter(d => d !== 'orchestration_dept').map(d => (
-                  <option key={d} value={d}>{deptName(d)} — {DEPT_META[d]?.role}</option>
-                ))}
+                {/* 실제 부서 목록(12-09). 오케스트레이션부에는 총괄 한 명만 둔다. */}
+                {depts.filter(d => !d.system).map(d => {
+                  const r = metaOf(d, d.id).role;
+                  return <option key={d.id} value={d.id}>{d.name}{r ? ` — ${r}` : ''}</option>;
+                })}
               </select>
             </div>
           )}
@@ -255,7 +446,13 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
                   {!ROLE_CHOICES.some(r => r.value.toLowerCase() === form.role.trim().toLowerCase()) && (
                     <option value={form.role}>{form.role || '(고르세요)'}</option>
                   )}
-                  {ROLE_CHOICES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  {ROLE_GROUPS.map(g => (
+                    <optgroup key={g.label} label={g.label}>
+                      {g.values.map(v => (
+                        <option key={v} value={v}>{ROLE_CHOICES.find(r => r.value === v)?.label ?? v}</option>
+                      ))}
+                    </optgroup>
+                  ))}
                 </select>
               )}
           </div>
@@ -366,6 +563,14 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
   const [dialogue, setDialogue] = useState<DialogueEntry[]>([]);
   const [stats, setStats] = useState<SystemStats | null>(null);
   const [editAgent, setEditAgent] = useState<AgentDetail | null>(null);
+  /** 부서 창. undefined = 닫힘, null = 새 부서, DeptInfo = 고치기. */
+  const [editDept, setEditDept] = useState<DeptInfo | null | undefined>(undefined);
+  const depts = useDepartments();
+  const deptIds = depts.map(d => d.id);
+  /* 부서 폴더에는 있는데 목록에 없는 부서(목록을 아직 못 읽었을 때) — 팀원이
+   * 사라져 보이지 않게 카드를 하나 더 둔다. */
+  const orphanDepts = [...new Set(agents.map(a => a.department))].filter(d => d && !deptIds.includes(d));
+  const cardIds = [...deptIds, ...orphanDepts];
   /** 서버에 닿지 않음. 이때 에이전트 목록이 비는 것을 "에이전트가 없다" 로
    *  말하면 안 된다(12-09). */
   const [offline, setOffline] = useState(false);
@@ -373,7 +578,8 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
   /** 고른 부서. null 이면 전부. 카드 펼침과 피드 필터가 **같은 값**이다. */
   const [pickedDept, setPickedDept] = useState<string | null>(null);
   /** 사무실 펼침. 기본 접힘 — 스프라이트 80장은 열어 볼 때만 받는다. */
-  const [showOffice, setShowOffice] = useState(false);
+  /** 에이전트 편집(고르기) 창. */
+  const [showPick, setShowPick] = useState(false);
   /** 아래 패널. 기본은 에이전트 대화 — 운영 피드는 시스템 로그에 가깝다. */
   const [panel, setPanel] = useState<'chat' | 'feed'>('chat');
   /** 성능 게이지. 평소엔 접어 둔다 — 경고는 접혀 있어도 보인다. */
@@ -444,12 +650,12 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
 
   /** 보낸 쪽의 부서. 부서 id 가 그대로 오기도 하고 사람 이름이 오기도 한다. */
   const deptOfSender = (s: string) => {
-    if (DEPT_META[s]) return s;
+    if (deptLabels[s]) return s;
     const a = agents.find(x => x.agent_id === s || x.character_name === s);
     return a?.department ?? 'orchestration_dept';
   };
   const senderLabel = (s: string) => {
-    if (DEPT_META[s]) return deptName(s);
+    if (deptLabels[s] || /_dept$/.test(s)) return deptName(s);
     if (s === 'experiment') return '실험 실행기';
     if (s === 'codetask') return '코드 작업 실행기';
     const a = agents.find(x => x.agent_id === s || x.character_name === s);
@@ -533,13 +739,13 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
         </div>
         <div className="am-badges">
           {activeCount > 0 && (
-            <div className="am-badge">
-              <span className="am-badge-dot" style={{ background: C.primary }} />
+            <div className="am-badge am-status">
+              <span className="am-badge-dot live" style={{ background: C.primary }} />
               활성 {activeCount}
             </div>
           )}
           {idleCount > 0 && (
-            <div className="am-badge">
+            <div className="am-badge am-status">
               <span className="am-badge-dot" style={{ background: C.muted }} />
               대기 {idleCount}
             </div>
@@ -550,21 +756,34 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
               디스크 {diskAlarm}
             </button>
           )}
-          <button className={`am-office-btn ${showOffice ? 'on' : ''}`}
-                  onClick={() => setShowOffice(v => !v)}
-                  aria-expanded={showOffice}>
-            사무실 {showOffice ? '접기' : '보기'}
-          </button>
           {/* 「신규 배포」 였다(12-09). 실제로는 아무것도 배포하지 않고 옛
               「내 AI 팀」 편집 창을 열었다. 지금은 이름 그대로 에이전트를
               새로 만든다 — 고른 부서가 있으면 그 부서로. */}
+          {(() => {
+            const full = depts.filter(x => !x.system).length >= deptLimit();
+            return (
+              <span className="am-btn-wrap">
+                <button className="am-office-btn" onClick={() => setEditDept(null)} disabled={full}
+                        aria-describedby={full ? 'am-dept-full' : undefined}
+                        title={full ? `부서는 오케스트레이션부 말고 ${deptLimit()}개까지입니다` : '새 부서 만들기'}>
+                  ＋ 부서
+                </button>
+                {full && <span id="am-dept-full" className="am-btn-why">부서 {deptLimit()}개 한도</span>}
+              </span>
+            );
+          })()}
           <button className="am-deploy-btn"
                   onClick={() => {
-                    const d = pickedDept && pickedDept !== 'orchestration_dept' ? pickedDept : 'research_dept';
-                    setEditAgent({ agent_id: '', character_name: '', role: DEFAULT_ROLE[d], department: d,
+                    const work = depts.filter(x => !x.system);
+                    if (work.length === 0) { alert('에이전트를 둘 부서가 없습니다 — 「＋ 부서」 로 먼저 만드세요.'); return; }
+                    const d = pickedDept && work.some(x => x.id === pickedDept) ? pickedDept : work[0].id;
+                    setEditAgent({ agent_id: '', character_name: '', role: defaultRole(d), department: d,
                                    status: 'Idle', persona: '', base_prompt: '', preferred_model: '' });
                   }}>
             ＋ 에이전트
+          </button>
+          <button className="am-office-btn" onClick={() => setShowPick(true)}>
+            에이전트 편집
           </button>
         </div>
       </section>
@@ -574,7 +793,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
           기본은 접힘이다. 보고 싶을 때만 펼친다. 캔버스에서 사람을 누르면
           그 부서가 선택되고 아래 카드로 끌어다 준다 — 모달을 띄우지
           않는다. 사무실은 보는 곳이고, 손대는 곳은 아래 카드다. */}
-      {showOffice && (
+      <div className="am-split">
         <section className="am-office">
           <div className="ov-pixel-panel">
             <div className="ov-pixel-viewport">
@@ -595,7 +814,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
 
               {/* 일하는 부서만 말풍선 */}
               <div className="ov-dept-overlay">
-                {DEPT_ORDER.map(deptId => {
+                {cardIds.map(deptId => {
                   const deptAgents = agents.filter(a => a.department === deptId);
                   if (!deptAgents.some(a => a.status !== 'Idle')) return null;
                   const color = deptColor(deptId);
@@ -647,12 +866,12 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
             </div>
           </div>
         </section>
-      )}
 
       {/* ══ 부서 카드 — 고르면 펼쳐지고, 아래 피드가 같이 걸린다 ══ */}
-      <div className="am-grid" ref={deptGridRef}>
-        {DEPT_ORDER.map(deptId => {
-          const meta = DEPT_META[deptId];
+      <div className="am-grid am-grid-side" ref={deptGridRef}>
+        {cardIds.map(deptId => {
+          const info = depts.find(d => d.id === deptId);
+          const meta = metaOf(info, deptId);
           const color = deptColor(deptId);
           const deptAgents = agents.filter(a => a.department === deptId);
           const busy = deptAgents.find(a => a.status !== 'Idle');
@@ -693,8 +912,33 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
               {/* 고른 다음에 나오는 것 */}
               {open && (
                 <div className="am-card-detail">
-                  <div className="am-card-role" style={{ color }}>{meta.role}</div>
-                  <p className="am-card-desc">{meta.desc}</p>
+                  {/* 새 부서의 역할 줄은 '하는 일' 첫 마디라 바로 아래 줄과 겹친다 — 옛 부서만 */}
+                  {DEPT_META[deptId] && <div className="am-card-role" style={{ color }}>{meta.role}</div>}
+                  <p className="am-card-desc">
+                    {info?.work
+                      ? <>하는 일: {info.work}</>
+                      : info ? '하는 일이 비어 있습니다 — 적어 두면 프로젝트 계획 때 이 부서에 일이 갑니다.'
+                             : '부서 목록에 없는 부서입니다.'}
+                  </p>
+                  {info && (
+                    <div className="am-dept-tools">
+                      <button className="am-filter-clear" onClick={() => setEditDept(info)}>이름·하는 일 고치기</button>
+                      {!info.system && (
+                        <button className="am-filter-clear am-dept-del"
+                          onClick={async () => {
+                            const n = deptAgents.length;
+                            const who = deptAgents.map(a => a.character_name).join(', ');
+                            if (!confirm(`${info.name}를 없앨까요?\n\n`
+                              + (n ? `에이전트 ${n}명도 함께 삭제됩니다: ${who}\n\n` : '')
+                              + '부서와 에이전트는 휴지통으로 옮겨집니다. 프로젝트 탭 맨 아래 휴지통에서 되살리면 함께 돌아옵니다.')) return;
+                            const r = await deptApi.remove(info.id);
+                            if (!r.ok) { alert(`없애지 못했습니다 — ${r.error}`); return; }
+                            setPickedDept(null);
+                            onAgentsChanged?.();
+                          }}>부서 없애기</button>
+                      )}
+                    </div>
+                  )}
 
                   <div className="am-team-label">팀원 {deptAgents.length}명 — 누르면 캐릭터·이름·페르소나 편집</div>
                   <div className="am-team-list">
@@ -745,9 +989,9 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
                         </div>
                       ))
                     }
-                    {deptId !== 'orchestration_dept' && (
+                    {!info?.system && info && (
                       <button className="am-team-add"
-                        onClick={() => setEditAgent({ agent_id: '', character_name: '', role: DEFAULT_ROLE[deptId] ?? 'Content Writer', department: deptId,
+                        onClick={() => setEditAgent({ agent_id: '', character_name: '', role: defaultRole(deptId), department: deptId,
                                                       status: 'Idle', persona: '', base_prompt: '', preferred_model: '' })}>
                         <Icon name="plus" size={14} /> 에이전트 추가
                       </button>
@@ -781,6 +1025,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
             </div>
           );
         })}
+      </div>
       </div>
 
       {/* ══ 주고받은 말 — 고른 부서만 ══ */}
@@ -987,6 +1232,17 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
           </div>
         )}
       </section>
+
+      {editDept !== undefined && (
+        <DeptEditModal dept={editDept}
+          onClose={changed => { setEditDept(undefined); if (changed) onAgentsChanged?.(); }} />
+      )}
+
+      {showPick && (
+        <AgentPickModal agents={agents} depts={depts}
+          onEdit={id => { setShowPick(false); void openPersona(id); }}
+          onClose={changed => { setShowPick(false); if (changed) onAgentsChanged?.(); }} />
+      )}
 
       {/* 페르소나 편집 모달 */}
       {editAgent && (

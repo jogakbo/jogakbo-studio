@@ -73,11 +73,13 @@ COLL = {"note": "notes", "task": "tasks"}
 # agent_task 는 부서에 내린 지시(task_queue 의 파일 큐)다. 위의 `task`
 # (= 사장님 할 일 목록)와 다른 것이라 이름을 따로 둔다.
 KIND_KO = {"project": "프로젝트", "note": "노트", "task": "에이전트 노트",
-           "agent_task": "태스크", "assistant_session": "보보 대화", "agent": "에이전트"}
+           "agent_task": "태스크", "assistant_session": "보보 대화", "agent": "에이전트",
+           "department": "부서"}
 
 # 에이전트(departments/<부서>/agents/*.json). 전에는 팀에서 빼면 파일을 바로
 # 지웠다 — 오래 다듬은 페르소나·지침이 ✕ 한 번에 사라졌다(12-09).
 DEPARTMENTS = ROOT / "departments"
+# 부서(12-09)는 폴더째 옮긴다: trash/<휴지통 id>/dept/<부서 id>/ — 딸린 에이전트도 같이.
 
 # 보보 대화(assistant_session)는 조각보가 아니라 보보(state.db)에 산다.
 # 휴지통으로 옮길 때는 **지우지 않고 가린다** — 목록에서 빠지고, 되살리면
@@ -125,6 +127,7 @@ def _summary(e: dict) -> dict:
         "ref": e.get("ref"), "title": e.get("title", ""),
         "deleted_at": e.get("deleted_at"), "origin": e.get("origin", ""),
         "linked": {"approvals": len(pl.get("approvals") or []),
+                   "agents": len(pl.get("agents") or []),
                    "lessons": len(pl.get("lessons") or []),
                    "events": len(e.get("event_files") or [])},
     }
@@ -174,7 +177,7 @@ def move(items: list[dict], origin: str) -> tuple[list[dict], list[str]]:
         rows = load()
         for it in items:
             kind, ref = str(it.get("kind") or ""), str(it.get("id") or "")
-            if not ref or kind not in ("project", "agent_task", "assistant_session", "agent", *COLL):
+            if not ref or kind not in ("project", "agent_task", "assistant_session", "agent", "department", *COLL):
                 missing.append(f"{kind}:{ref}")
                 continue
             tid = "trs-" + uuid.uuid4().hex[:10]
@@ -231,6 +234,25 @@ def move(items: list[dict], origin: str) -> tuple[list[dict], list[str]]:
                 entry["title"] = _clean_title(rec.get("character_name") or ref)
                 entry["payload"] = {"record": rec, "raw": raw,
                                     "path": str(f.relative_to(ROOT)).replace("\\", "/")}
+            elif kind == "department":
+                import departments
+                why = departments.can_remove(ref)
+                if why:
+                    missing.append(f"{kind}:{ref}")
+                    continue
+                info = departments.get(ref) or {}
+                src = departments.DIR / ref
+                dest = DIR / tid / "dept" / ref
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    shutil.move(str(src), str(dest))
+                except OSError:
+                    shutil.rmtree(DIR / tid, ignore_errors=True)
+                    missing.append(f"{kind}:{ref}")
+                    continue
+                agents = sorted(f.stem for f in (dest / "agents").glob("*.json"))
+                entry["title"] = _clean_title(info.get("name") or ref)
+                entry["payload"] = {"record": info, "agents": agents}
             else:
                 coll = COLL[kind]
                 rec = next((r for r in ws.load(coll) if r.get("id") == ref), None)
@@ -312,6 +334,21 @@ def restore(ids: list[str] | None) -> tuple[list[dict], list[str]]:
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(pl.get("raw") or json.dumps(rec, ensure_ascii=False, indent=2),
                              encoding="utf-8")
+            elif e["kind"] == "department":
+                import departments
+                src = DIR / e["id"] / "dept" / str(e.get("ref") or "")
+                dest = departments.DIR / str(e.get("ref") or "")
+                if not e.get("ref") or dest.exists():
+                    fails.append(f"{e['id']}: 같은 id 의 부서 폴더가 이미 있습니다")
+                    keep.append(e)
+                    continue
+                if not src.is_dir():
+                    fails.append(f"{e['id']}: 휴지통에 부서 폴더가 없습니다")
+                    keep.append(e)
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dest))
+                shutil.rmtree(DIR / e["id"], ignore_errors=True)
             else:
                 coll = COLL[e["kind"]]
                 if any(r.get("id") == rec.get("id") for r in ws.load(coll)):

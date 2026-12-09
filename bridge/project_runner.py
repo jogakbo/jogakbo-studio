@@ -67,7 +67,9 @@ from shared_memory import (archive, checks, disk_guard, evidence,  # noqa: E402
 # 데이터 모듈의 것을 그대로 쓴다. 계획을 화면에서 고칠 수 있게 되면서
 # 서버도 같은 검증을 해야 했고, 목록이 두 벌이면 한쪽만 빠져나간다.
 ORCHESTRATOR = projects.ORCHESTRATOR
-KNOWN_DEPTS = projects.KNOWN_DEPTS
+KNOWN_DEPTS = projects.KNOWN_DEPTS   # 옛 기본 다섯. 지금 있는 부서는 projects.known_depts()
+
+import departments                             # noqa: E402  사용자가 꾸린 부서(12-09)
 
 PASS_SCORE = 80          # 리뷰어가 이 점수 이상을 줘야 통과
 # 프로바이더 기본값(대개 4096 토큰)으로는 한국어 7~8천 자에서 잘린다.
@@ -604,7 +606,7 @@ def _who(dept: str, kind: str) -> str:
     """kind: maker(쓰는 사람) · reviewer(부서 검토) · lead(총괄)."""
     r = _roster(dept)
     if not r:
-        return dept.replace("_dept", "")
+        return departments.name(dept)
     prefs = {
         "maker": None,
         "reviewer": ("QA Engineer", "Project Manager"),
@@ -931,11 +933,12 @@ GROUNDING_RULE = (
 PLAN_SYSTEM = """당신은 조각보의 오케스트레이터입니다. 사장님이 던진 아이디어 한 줄을
 받아서, 실제로 만들 수 있는 계획으로 바꾸는 것이 당신의 일입니다.
 
-사용할 수 있는 부서:
-- research_dept : 조사, 자료 정리, 시장·기술 분석
-- dev_dept      : 코드, 스크립트, 기술 설계
-- content_dept  : 글, 기획서, 카피, 문서
-- finance_dept  : 비용, 수익 추정, 예산
+사용할 수 있는 부서 (id : 이름 — 하는 일):
+{DEPTS}
+
+산출물마다 `dept` 에는 위 목록의 id 를 그대로 쓰세요. 목록에 없는 id 는
+오케스트레이션부로 돌아갑니다. 사장님이 직접 만든 부서도 있습니다 — 이름보다
+'하는 일' 을 보고 가장 맞는 부서에 맡기세요.
 
 중요한 제약: 에이전트는 **글만 씁니다.** 파일을 만들거나 명령을 실행하거나
 외부 API 를 부를 수 없습니다. 그러므로 모든 산출물은 "텍스트로 적어 낼 수
@@ -1003,6 +1006,13 @@ PLAN_SYSTEM = """당신은 조각보의 오케스트레이터입니다. 사장�
 }"""
 
 
+def plan_system() -> str:
+    """계획 프롬프트. 부서 목록은 그때그때 departments/ 에서 읽는다 —
+    사용자가 만든 부서에도 산출물을 맡길 수 있게(12-09). JSON 예시의 중괄호가
+    있어 format 이 아니라 replace 로 넣는다."""
+    return PLAN_SYSTEM.replace("{DEPTS}", departments.plan_block())
+
+
 def _do_plan(p: dict) -> dict:
     pid = p["id"]
     projects.update(pid, {"status": "planning"})
@@ -1015,7 +1025,7 @@ def _do_plan(p: dict) -> dict:
     if past:
         _emit(pid, ORCHESTRATOR, "지난 실패 기록을 계획에 반영합니다")
 
-    raw, exhausted = _ask(p, ORCHESTRATOR, PLAN_SYSTEM,
+    raw, exhausted = _ask(p, ORCHESTRATOR, plan_system(),
                           f"사장님의 아이디어:\n\n{p['idea']}\n\n" + past + _grounding(p),
                           prefer_cloud=True)
     if exhausted:
@@ -1091,7 +1101,7 @@ def draft_prompt(p: dict, d: dict) -> tuple[str, str]:
     feedback = p.get("last_feedback", "")
 
     system = dispatcher._system_prompt(  # noqa: SLF001
-        d["dept"].replace("_dept", " 부서"), False, d["dept"])
+        departments.name(d["dept"]), False, d["dept"])
     system += ("\n\n지금은 자율 프로젝트의 산출물을 작성하는 중입니다. "
                "완성된 산출물 본문만 쓰세요. 인사말·메타 설명·'다음은 …입니다' 같은 "
                "머리말을 붙이지 마세요.")

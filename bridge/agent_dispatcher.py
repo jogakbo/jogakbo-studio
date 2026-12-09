@@ -145,6 +145,19 @@ DEPT_TIER = {
     "orchestration_dept": "local",
 }
 
+
+
+def _dept_tier(dept_id: str) -> str:
+    """부서 매니페스트의 tier(12-09, 사용자가 만든 부서). 못 읽으면 위 표, 그다음 cloud."""
+    try:
+        import departments
+        if departments.exists(dept_id):
+            return departments.tier(dept_id)
+    except Exception:  # noqa: BLE001
+        pass
+    return DEPT_TIER.get(dept_id, "cloud")
+
+
 KB_HOPS = 1
 KB_LIMIT = 5
 # 문서당 예산 = 이 값 / KB_LIMIT. 8000 이면 문서 하나에 1,600자였고,
@@ -265,7 +278,7 @@ def choose_backend(dept_id: str) -> tuple[str, str]:
     picked = providers.choice_for(dept_id)
     if picked:
         return with_model(picked, dept_id)
-    tier = DEPT_TIER.get(dept_id, "cloud")
+    tier = _dept_tier(dept_id)
     if tier == "cloud" and _router_key() and _router_alive():
         return "router", ROUTER_MODEL
     if OPENROUTER_API_KEY and tier == "cloud":
@@ -633,6 +646,13 @@ def _dispatch_task(task: dict) -> None:
     _CUR.task_id = task_id
 
     manifest = _load_dept_manifest(dept_id)
+    # 휴지통으로 간 부서에 남은 일은 돌리지 않는다(12-09) — 팀원 지침 없이
+    # 이름만 남은 부서로 답하면 누가 썼는지 모르는 글이 된다.
+    if not manifest and not (MYUNG_TECH_WORKSPACE / "departments" / dept_id).is_dir():
+        task_queue.update_status(task_id, "failed",
+                                 result=f"없어진 부서: {dept_id} — 부서를 되살리거나 다른 부서에 다시 맡기세요")
+        emit(dept_id, requester, f"없어진 부서라 태스크를 멈췄습니다 — {task['instruction'][:60]}")
+        return
     dept_name = manifest.get("department_name", dept_id)
     backend, model = choose_backend(dept_id)
 

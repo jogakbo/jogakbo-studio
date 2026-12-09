@@ -1,23 +1,19 @@
 import { useEffect, useState } from 'react';
 import PixelOffice from '../components/PixelOffice';
 import { api, AgentSummary, AgentDetail, EventRecord, deptColors, deptLabels } from '../api';
+import { deptName, useDepartments } from '../departments';
 import { AGENT_PERSONAS, PersonaData } from '../data/personas';
 import '../styles/office.css';
 import AgentFace from '../components/AgentFace';
 import { C } from '../theme';
-import { DEPT_COLORS } from '../deptTheme';
+import { deptColor } from '../deptTheme';
 
 /* ══════════════════════════════════════════════════
    World constants
 ══════════════════════════════════════════════════ */
-/* Dept metadata — 오른쪽 부서 개요·상세 카드에서만 쓴다. */
-const DEPT_META = [
-  { id: 'research_dept',      hex: DEPT_COLORS.research_dept, label: '학술연구부'    },
-  { id: 'finance_dept',       hex: DEPT_COLORS.finance_dept, label: '금융투자부'    },
-  { id: 'orchestration_dept', hex: DEPT_COLORS.orchestration_dept, label: '오케스트레이션부' },
-  { id: 'dev_dept',           hex: DEPT_COLORS.dev_dept, label: '개발부'        },
-  { id: 'content_dept',       hex: DEPT_COLORS.content_dept, label: '콘텐츠생산부'  },
-] as const;
+/* 부서 묶음은 부서 목록(정본: /api/departments → departments.ts)을 돈다.
+ * 전에는 옛 다섯 부서를 여기 적어 두어, 사용자가 만든 부서 사람이 이 화면에서
+ * 보이지 않았다(12-09). */
 
 /* Agent positions + intuitive names (성 + 역할 keyword) */
 const AGENT_POS: Record<string, {
@@ -145,9 +141,14 @@ export default function VirtualOffice() {
 
 /* ── DeptOverview ── */
 function DeptOverview({ agents }: { agents: AgentSummary[] }) {
-  const groups = DEPT_META.map(m => ({
-    ...m, list: agents.filter(a => a.department === m.id),
-  }));
+  const depts = useDepartments();
+  const known = new Set(depts.map(d => d.id));
+  const groups = [
+    ...depts.map(d => ({ id: d.id, hex: deptColor(d.id), label: d.name })),
+    // 목록에 없는 부서 폴더의 사람(목록을 아직 못 읽었을 때)도 빠뜨리지 않는다.
+    ...[...new Set(agents.map(a => a.department))].filter(d => d && !known.has(d))
+      .map(d => ({ id: d, hex: deptColor(d), label: deptName(d) })),
+  ].map(m => ({ ...m, list: agents.filter(a => a.department === m.id) }));
   return (
     <div className="vo-dept-overview">
       {groups.map(dept => {
@@ -205,7 +206,7 @@ function AgentDetailCard({ agent, persona, agents, onClose }: {
           <div className="vo-detail-card-name">{pos?.kname ?? agent.character_name}</div>
           <div className="vo-detail-card-role" style={{ color }}>{pos?.role ?? agent.role}</div>
           <div className="vo-detail-card-dept" style={{ background: color + '18', color, borderColor: color + '40' }}>
-            {deptLabels[agent.department] ?? agent.department}
+            {deptName(agent.department)}
           </div>
         </div>
       </div>

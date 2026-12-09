@@ -5,6 +5,7 @@ import Icon from './Icon';
 import { C } from '../theme';
 import { DEPT_COLORS } from '../deptTheme';
 import { trashChanged } from './trashEvent';
+import { deptName } from '../departments';
 
 interface Task {
   task_id: string;
@@ -51,8 +52,10 @@ function deptOf(id: string) {
   const m = DEPT_META[id];
   // 이름은 정본 우선. DEPT_META 의 label 은 부서가 아닌 발신자
   // (사장님·오케스트레이터)에만 남아 있다.
-  if (m) return { ...m, label: m.label ?? deptLabels[id] ?? id };
-  return { icon: '·', label: deptLabels[id] ?? id, color: C.muted2 };
+  if (m) return { ...m, label: m.label ?? deptName(id), color: DEPT_COLORS[id] ?? m.color };
+  // 사용자가 만든 부서(12-09): 이름 첫 글자와 그 부서 색. 없어진 부서는 흐린 색.
+  if (deptLabels[id]) return { icon: deptLabels[id].slice(0, 1), label: deptName(id), color: DEPT_COLORS[id] ?? C.muted2 };
+  return { icon: '·', label: deptName(id), color: C.muted2 };
 }
 
 function fmtTime(iso: string) {

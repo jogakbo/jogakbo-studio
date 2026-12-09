@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { pollInterval } from '../poll';
+import { SYSTEM_DEPT, deptName, useDepartments, type DeptInfo } from '../departments';
 
 interface AgentSummary { agent_id: string; department?: string; status?: string; character_name?: string; }
 interface TaskSummary  { pending: number; in_progress: number; done: number; failed: number; }
@@ -13,22 +14,21 @@ interface Props {
   cycleStatus:  string;
 }
 
-const DEPTS = [
-  { id: 'research_dept',      icon: '연', label: '학술연구',    short: 'Research' },
-  { id: 'finance_dept',       icon: '금', label: '금융투자',    short: 'Finance'  },
-  { id: 'orchestration_dept', icon: '오', label: '오케스트레이션', short: 'Orch'  },
-  { id: 'dev_dept',           icon: '개', label: '개발',        short: 'Dev'      },
-  { id: 'content_dept',       icon: '콘', label: '콘텐츠생산',  short: 'Content'  },
-] as const;
+/* 부서 지도 — 가운데 오케스트레이션부, 나머지 부서는 둘레에 고르게. 부서는
+ * 사용자가 만든다(12-09) — 전에는 옛 다섯 부서 자리를 손으로 적어 두었다.
+ * 둘레는 가로로 긴 타원이다(지도 상자가 가로로 길다). 첫 부서가 왼쪽 위. */
+interface MapDept { id: string; icon: string; label: string; }
 
-// arc layout: research(TL), finance(BL), orch(C), dev(TR), content(BR)
-const POSITIONS: Record<string, { cx: string; cy: string }> = {
-  research_dept:      { cx: '18%',  cy: '28%' },
-  finance_dept:       { cx: '18%',  cy: '72%' },
-  orchestration_dept: { cx: '50%',  cy: '50%' },
-  dev_dept:           { cx: '82%',  cy: '28%' },
-  content_dept:       { cx: '82%',  cy: '72%' },
-};
+function layout(depts: DeptInfo[]): { list: MapDept[]; pos: Record<string, { x: number; y: number }> } {
+  const list: MapDept[] = depts.map(d => ({ id: d.id, icon: [...d.name][0] ?? '?', label: d.name }));
+  const pos: Record<string, { x: number; y: number }> = { [SYSTEM_DEPT]: { x: 0.5, y: 0.5 } };
+  const ring = list.filter(d => d.id !== SYSTEM_DEPT);
+  ring.forEach((d, i) => {
+    const a = Math.PI * (1.25 + (2 * i) / Math.max(1, ring.length));
+    pos[d.id] = { x: 0.5 + 0.34 * Math.cos(a), y: 0.5 + 0.3 * Math.sin(a) };
+  });
+  return { list, pos };
+}
 
 export default function OpsMap({ agents, taskSummary, selectedDept, onSelectDept, cycleStatus }: Props) {
   const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
@@ -62,18 +62,15 @@ export default function OpsMap({ agents, taskSummary, selectedDept, onSelectDept
   const deptActive = (id: string) => deptAgents(id).filter(a => a.status !== 'Idle').length;
   const isRunning  = cycleStatus !== 'stopped';
 
-  // Convert percentage positions to numbers for SVG line drawing
-  const pos = (id: string) => {
-    const p = POSITIONS[id];
-    return { x: parseFloat(p.cx) / 100, y: parseFloat(p.cy) / 100 };
-  };
+  const { list: DEPTS, pos: POS } = layout(useDepartments());
+  const pos = (id: string) => POS[id] ?? { x: 0.5, y: 0.5 };
 
   return (
     <div className="ops-map">
       {/* SVG connection lines */}
       <svg ref={svgRef} className="ops-map-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
-        {DEPTS.filter(d => d.id !== 'orchestration_dept').map(d => {
-          const from = pos('orchestration_dept');
+        {DEPTS.filter(d => d.id !== SYSTEM_DEPT).map(d => {
+          const from = pos(SYSTEM_DEPT);
           const to   = pos(d.id);
           const active = deptActive(d.id) > 0 || isRunning;
           return (
@@ -93,16 +90,16 @@ export default function OpsMap({ agents, taskSummary, selectedDept, onSelectDept
         const cnt     = deptAgents(d.id).length;
         const active  = deptActive(d.id);
         const sel     = selectedDept === d.id;
-        const isOrch  = d.id === 'orchestration_dept';
+        const isOrch  = d.id === SYSTEM_DEPT;
         const pulse   = active > 0 || (isOrch && isRunning);
 
         return (
           <button
             key={d.id}
             className={`ops-node ${sel ? 'selected' : ''} ${pulse ? 'pulsing' : ''} ${isOrch ? 'orch' : ''}`}
-            style={{ left: POSITIONS[d.id].cx, top: POSITIONS[d.id].cy }}
+            style={{ left: `${pos(d.id).x * 100}%`, top: `${pos(d.id).y * 100}%` }}
             onClick={() => onSelectDept(d.id)}
-            title={`${d.label}팀에 지시 — 에이전트 ${cnt}명`}
+            title={`${d.label}에 지시 — 에이전트 ${cnt}명`}
           >
             <span className="ops-node-icon">{d.icon}</span>
             <span className="ops-node-label">{d.label}</span>
@@ -144,7 +141,7 @@ export default function OpsMap({ agents, taskSummary, selectedDept, onSelectDept
         <div className="ops-pipe-divider" />
         {recentTasks.slice(0, 2).map((t, i) => (
           <div key={i} className="ops-recent-task" title={t.instruction}>
-            <span className="ops-recent-dept">{t.target_dept.replace('_dept', '').replace('orchestration', 'orch')}</span>
+            <span className="ops-recent-dept">{deptName(t.target_dept)}</span>
             <span className="ops-recent-text">{t.instruction.slice(0, 40)}{t.instruction.length > 40 ? '…' : ''}</span>
           </div>
         ))}

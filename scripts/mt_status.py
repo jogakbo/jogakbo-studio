@@ -47,13 +47,16 @@ for _s in (sys.stdout, sys.stderr):
 
 API = "http://127.0.0.1:9000"
 
-# 부서 코드 → 사람이 읽는 이름. 화면(deptLabels)과 같은 말을 써야
-# 사장님이 두 곳을 같은 것으로 읽는다.
-DEPT_KO = {
-    "orchestration_dept": "오케스트레이션부", "research_dept": "학술연구부",
-    "finance_dept": "금융투자부", "dev_dept": "개발부",
-    "content_dept": "콘텐츠생산부",
-}
+def dept_ko(dept: str) -> str:
+    """부서 코드 → 사람이 읽는 이름. 정본은 부서 매니페스트(departments.py) —
+    화면과 같은 말을 써야 사장님이 두 곳을 같은 것으로 읽는다. 사용자가 만든
+    부서·고친 이름도 그대로 나온다."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from shared_memory import departments
+        return departments.name(dept) if dept.endswith("_dept") else dept
+    except Exception:  # noqa: BLE001
+        return dept
 
 STATUS = {
     "intake": "접수", "planning": "계획 수립 중",
@@ -405,7 +408,7 @@ def cmd_agents() -> int:
     print()
     for dept in sorted(by_dept):
         ags = by_dept[dept]
-        print(f"  [{DEPT_KO.get(dept, dept)}] {len(ags)}명")
+        print(f"  [{dept_ko(dept)}] {len(ags)}명")
         for a in ags:
             st = a.get("status") or "?"
             # 쉬는 중은 한 줄로 짧게. 일하는 중만 무엇을 하는지 적는다 —

@@ -7871,3 +7871,113 @@ button.pj-deliv-item[aria-expanded="true"] { background: var(--glass-hi); border
   background: transparent; color: var(--muted); font-size: 12px; cursor: pointer;
 }
 .am-team-add:hover { color: var(--text); border-color: var(--muted); }
+
+/* 부서 만들기·고치기(12-09) */
+.am-dept-tools { display: flex; gap: 14px; margin: -2px 0 10px; }
+.am-dept-tools .am-filter-clear { margin-left: 0; }
+.am-dept-tools .am-dept-del { color: var(--muted); }
+.am-dept-tools .am-dept-del:hover { color: var(--danger, var(--muted)); }
+.am-color-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.am-color-dot {
+  width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
+  border: 2px solid transparent; outline: 1px solid rgba(var(--fg-rgb), 0.15);
+}
+.am-color-dot.on { border-color: var(--text); }
+
+/* ── 에이전트 탭 개편(12-09) ─────────────────────────────────────────────
+   사무실은 늘 펼친다(「사무실 보기」 단추를 없앴다). 부서 카드는 사무실
+   오른쪽 열에 한 줄로 — 좁은 화면에서는 아래로 내려간다. */
+.am-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 16px;
+  align-items: start;
+}
+.am-split .am-office { height: min(62vh, 560px); }
+.am-grid.am-grid-side {
+  grid-template-columns: 1fr;
+  gap: 10px;
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+@media (max-width: 1100px) {
+  .am-split { grid-template-columns: 1fr; }
+  .am-split .am-office { height: min(52vh, 460px); }
+  .am-grid.am-grid-side { max-height: none; overflow: visible; grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 560px) {
+  .am-grid.am-grid-side { grid-template-columns: 1fr; }
+}
+
+/* 상태 칩 — 단추가 아니다. 단추와 같은 알약 모양이면 눌러 보게 된다.
+   테두리·바탕을 빼고 글자만 남긴다. 점은 일하는 중일 때만 깜빡인다. */
+.am-badge.am-status {
+  background: transparent;
+  border-color: transparent;
+  padding: 6px 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: default;
+}
+.am-badge-dot { animation: none; }
+.am-badge-dot.live { animation: pulse-live 2s infinite; }
+
+/* 머리 단추 셋 — 같은 키·모서리, 반응도 같은 규칙으로.
+   기본(톤) · 마우스 올림(한 단계 짙게) · 누름(가라앉음) · 키보드 초점(테두리) · 못 누름(흐림). */
+.am-badges .am-office-btn,
+.am-badges .am-deploy-btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  transform: none;
+  transition-property: background-color, border-color, color, box-shadow, opacity;
+  transition-duration: 0.15s;
+}
+.am-badges .am-office-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: rgba(var(--fg-rgb), 0.06);
+  border-color: rgba(var(--fg-rgb), 0.22);
+}
+.am-badges .am-deploy-btn:hover:not(:disabled) { transform: none; }
+.am-badges .am-office-btn:active:not(:disabled) { background: rgba(var(--fg-rgb), 0.10); }
+.am-badges .am-deploy-btn:active:not(:disabled) { background: rgba(var(--primary-rgb), 0.28); }
+.am-badges .am-office-btn:focus-visible,
+.am-badges .am-deploy-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.am-badges .am-office-btn:disabled,
+.am-badges .am-deploy-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.am-btn-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.am-btn-why { font-size: 11.5px; color: var(--muted); }
+
+/* 에이전트 편집(고르기) 창 */
+.am-pick { width: min(560px, 94vw); }
+.am-pick .pem-body { max-height: 64vh; overflow-y: auto; }
+.am-pick-group + .am-pick-group { margin-top: 14px; }
+.am-pick-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-size: 13px; font-weight: 700;
+  padding-bottom: 4px; margin-bottom: 4px;
+  border-bottom: 1px solid rgba(var(--fg-rgb), 0.08);
+}
+.am-pick-head span { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.am-pick-empty { font-size: 12px; color: var(--muted); padding: 4px 2px; }
+.am-pick-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.am-pick-who {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 8px; border-radius: 8px;
+  background: transparent; border: 1px solid transparent;
+  color: var(--text); cursor: pointer; text-align: left;
+}
+.am-pick-who:hover { background: rgba(var(--fg-rgb), 0.05); border-color: rgba(var(--fg-rgb), 0.12); }
+.am-pick-who:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.am-pick-move { width: 150px; flex: none; padding: 5px 8px; font-size: 12.5px; }
+.am-pick-note { width: 150px; flex: none; font-size: 11.5px; color: var(--muted); text-align: right; }

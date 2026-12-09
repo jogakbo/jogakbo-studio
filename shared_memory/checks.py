@@ -15,10 +15,11 @@ import re
 import unicodedata
 
 try:
+    import departments
     import evidence
     import numcheck
 except ImportError:
-    from shared_memory import evidence, numcheck
+    from shared_memory import departments, evidence, numcheck
 
 _ARXIV = re.compile(r"(?<![\d.])(\d{4}\.\d{4,5})(?:v\d+)?(?![\d.]*\d)")
 _ARXIV_CTX = re.compile(r"arxiv|논문|paper|번호|abs/", re.I)
@@ -30,8 +31,17 @@ _OPINION = re.compile(r"^\W*(?:\*\*)?(?:판단|의견|추론|추정|제안|권�
 # "다음 표는 …을 정리한 것입니다" — 글이 스스로를 설명하는 줄은 주장이 아니다
 _INTRO = re.compile(r"^(?:이 (?:표|글|문서)|본 (?:표|글|문서)|다음|아래)(?:은|는|의|에| )")
 _ABSENT = re.compile(r"조회 범위|자료가 없|근거가 없|확인되지 않|확인 필요|확인할 수 없|찾지 못|정보가 없|제공되지 않|언급(?:이|되지) ?(?:없|않)")
-# 글의 성격상 문장마다 출처를 요구하지 않는 부서(대본·코드)
+# 글의 성격상 문장마다 출처를 요구하지 않는 부서(대본·코드). 정본은 부서
+# 매니페스트의 checks 키(departments.py) — 사용자가 만든 부서도 고를 수 있다.
+# 이 튜플은 옛 기록·시험이 읽는 기본값으로만 남긴다.
 LOOSE_DEPTS = ("content_dept", "dev_dept")
+
+
+def _loose(dept: str) -> bool:
+    try:
+        return departments.loose_checks(dept)
+    except Exception:  # noqa: BLE001 — 부서 폴더를 못 읽어도 검사는 돈다
+        return dept in LOOSE_DEPTS
 UNCITED_MAX = 0.35
 
 
@@ -130,7 +140,7 @@ def run(body: str, cards: list[dict], allowed: str = "", dept: str = "", topic: 
         for w in _WIKI.findall(line):
             if w.lower() not in low:
                 add("error", "path", w, "조회한 자료에 없는 위키 문서", line)
-    unknown = [] if dept in LOOSE_DEPTS else missing_names(topic, cards)
+    unknown = [] if _loose(dept) else missing_names(topic, cards)
     for line in blocks(body):
         for t in unknown:
             if t.lower() in line.lower() and _is_claim(line) and not _NONE.search(line):
@@ -139,13 +149,13 @@ def run(body: str, cards: list[dict], allowed: str = "", dept: str = "", topic: 
             for q in _QUOTE.findall(line):
                 if norm(q) and norm(q) not in squeezed:
                     # 대본의 대사와 코드의 문자열은 인용이 아니다
-                    add("warn" if dept in LOOSE_DEPTS else "error", "quote", q, "원문에 없는 문장을 따옴표로 인용", line)
+                    add("warn" if _loose(dept) else "error", "quote", q, "원문에 없는 문장을 따옴표로 인용", line)
 
     if cards:
         claims = [x for x in blocks(body) if _is_claim(x)]
         bare = [x for x in claims if not evidence.MARK.search(x)]
         if claims and len(bare) / len(claims) > UNCITED_MAX and len(bare) >= 3:
-            level = "warn" if dept in LOOSE_DEPTS else "error"
+            level = "warn" if _loose(dept) else "error"
             for x in bare[:8]:
                 add(level, "uncited", x.strip()[:80], "근거 번호가 없는 주장", x)
         ai = {c["id"] for c in cards if c["kind"] == "ai"}

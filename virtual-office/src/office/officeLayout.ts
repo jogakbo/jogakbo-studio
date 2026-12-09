@@ -218,6 +218,89 @@ export const ROOMS: RoomDef[] = [
   },
 ];
 
+/* ── 방 자동 배치(12-09) ───────────────────────────────────────────────────
+ * 부서는 사용자가 만든다. 방이 옛 다섯 부서 것뿐이면 새 부서 사람은 앉을 데가
+ * 없다. 가운데 오케스트레이션 방(CEO 실 · 회의실)은 그대로 두고, 나머지 부서를
+ * 왼쪽·오른쪽 두 줄에 번갈아 세로로 나눠 앉힌다. 한 줄에 최대 4칸(부서 8개)
+ * — 그보다 작으면 책상이 안 들어간다. 넘치는 부서 사람은 회의 테이블에 앉는다.
+ *
+ * 옛 네 부서만 있으면 손으로 꾸민 원래 방(ROOMS)을 그대로 쓴다. */
+const BUILTIN_SIDE = ['research_dept', 'finance_dept', 'dev_dept', 'content_dept'];
+export const MAX_SIDE_ROOMS = 6;   // 부서 한도 5(departments.py MAX_DEPTS) → 한 줄 최대 3칸
+
+/** 방 꾸밈(바닥·벽 색) — 새 부서는 옛 방들의 꾸밈을 돌려 쓴다. */
+const STYLES = BUILTIN_SIDE.map(d => {
+  const r = ROOMS.find(x => x.dept === d)!;
+  return { floorPattern: r.floorPattern, floorColor: r.floorColor, wallColor: r.wallColor, carpet: r.carpet?.color ?? '#e6d3a0' };
+});
+
+function sideRoom(dept: string, label: string, accent: string, x: number, y: number, w: number, h: number,
+                  left: boolean, style: typeof STYLES[number], variant: number): RoomDef {
+  const desks = stations([[x + 2, y + 3], [x + 8, y + 3], [x + 13, y + 3]]);
+  const furniture: Placement[] = [
+    { id: 'BOOKSHELF', col: x + 2, row: y },
+    { id: 'SMALL_PAINTING', col: x + 8, row: y },
+    { id: 'CLOCK', col: x + 13, row: y },
+    ...desks.furniture,
+  ];
+  const seats = [...desks.seats];
+  let carpet: RoomDef['carpet'];
+  if (h >= 13) {
+    // 쉬는 자리: 카펫 + 소파 + 탁자. 소파는 네 번째 자리다.
+    carpet = { x: x + 3, y: y + h - 6, w: 7, h: 4, color: style.carpet, variant: variant % 2 };
+    furniture.push(
+      { id: 'SOFA_FRONT', col: x + 4, row: y + h - 5 },
+      { id: 'COFFEE_TABLE', col: x + 7, row: y + h - 3 },
+    );
+    seats.push({ col: x + 5, row: y + h - 5, face: 'down' });
+  }
+  if (h >= 9) {
+    furniture.push({ id: 'LARGE_PLANT', col: x + w - 3, row: y + h - 2 }, { id: 'BIN', col: x + 1, row: y + h - 2 });
+  }
+  const door: [number, number] = [left ? x + w - 1 : x, y + Math.floor(h / 2)];
+  return {
+    dept, label, x, y, w, h,
+    floorPattern: style.floorPattern, floorColor: style.floorColor, wallColor: style.wallColor, accent,
+    carpet, doors: [door], toMeeting: [], furniture, seats,
+  };
+}
+
+/** 부서 목록(순서대로) → 방. names·colors 는 부서 id → 이름표·방 강조색. */
+export function layoutFor(depts: string[], names: Record<string, string>, colors: Record<string, string>): RoomDef[] {
+  const center = ROOMS.find(r => r.dept === 'orchestration_dept')!;
+  const centerRoom: RoomDef = {
+    ...center,
+    label: names.orchestration_dept ? `${names.orchestration_dept} · 회의실` : center.label,
+    accent: colors.orchestration_dept ?? center.accent,
+  };
+  const side = depts.filter(d => d !== 'orchestration_dept');
+  const label = (r: RoomDef) => ({ ...r, label: names[r.dept] ?? r.label, accent: colors[r.dept] ?? r.accent });
+
+  if (side.length === BUILTIN_SIDE.length && BUILTIN_SIDE.every(d => side.includes(d))) {
+    return ROOMS.map(r => (r.dept === 'orchestration_dept' ? centerRoom : label(r)));
+  }
+
+  const shown = side.slice(0, MAX_SIDE_ROOMS);
+  const perSide = Math.max(1, Math.ceil(shown.length / 2));
+  const top = 1, bottom = GRID_H - 1;           // 방이 차지할 행 [top, bottom)
+  const h = Math.floor((bottom - top - (perSide - 1)) / perSide);
+  const rooms: RoomDef[] = [centerRoom];
+  let newStyle = 0;
+  shown.forEach((dept, i) => {
+    const left = i % 2 === 0;
+    const slot = Math.floor(i / 2);
+    const y = top + slot * (h + 1);
+    // 마지막 칸이 남는 행을 가져간다. 한 줄에 방이 하나뿐이면 끝까지.
+    const isLast = i + 2 >= shown.length;
+    const rh = isLast ? bottom - y : h;
+    const bi = BUILTIN_SIDE.indexOf(dept);
+    const style = STYLES[bi >= 0 ? bi : (newStyle++ % STYLES.length)];
+    rooms.push(sideRoom(dept, names[dept] ?? dept, colors[dept] ?? '#9aa8b4',
+      left ? 1 : 41, y, 18, rh, left, style, i));
+  });
+  return rooms;
+}
+
 export const CORRIDOR = {
   floorPattern: 5,
   floorColor: '#b3ab9a',
@@ -236,11 +319,11 @@ export interface TileMap {
   roomAt: Int8Array;
 }
 
-export function buildTileMap(): TileMap {
+export function buildTileMap(rooms: RoomDef[] = ROOMS): TileMap {
   const tiles = new Uint8Array(GRID_W * GRID_H);          // 기본값 = 복도
   const roomAt = new Int8Array(GRID_W * GRID_H).fill(-1);
 
-  ROOMS.forEach((room, ri) => {
+  rooms.forEach((room, ri) => {
     for (let r = room.y; r < room.y + room.h; r++) {
       for (let c = room.x; c < room.x + room.w; c++) {
         if (c < 0 || c >= GRID_W || r < 0 || r >= GRID_H) continue;

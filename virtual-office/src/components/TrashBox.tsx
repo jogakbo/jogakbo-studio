@@ -162,7 +162,7 @@ export default function TrashBox() {
                 const extra = i.kind === 'project'
                   ? [ln.approvals ? `결재 ${ln.approvals}` : '', ln.lessons ? `교훈 ${ln.lessons}` : '']
                       .filter(Boolean).join(' · ')
-                  : '';
+                  : i.kind === 'department' && ln.agents ? `팀원 ${ln.agents}명 함께` : '';
                 return (
                   <li key={i.id} className={`tr-row ${sel.has(i.id) ? 'picked' : ''}`}>
                     <label className="pj-pick">

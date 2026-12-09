@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { faceIndex } from './AgentFace';
+import { DEPT_COLORS_OFFICE } from '../deptTheme';
+import { useDepartments } from '../departments';
 import {
   CHAR_H, CHAR_ROW, CHAR_W, FRAME, TILE,
   WALL_PIECE_H, WALL_PIECE_W,
@@ -7,8 +9,8 @@ import {
   type OfficeAssets,
 } from '../office/pixelAssets';
 import {
-  CORRIDOR, GRID_H, GRID_W, MEETING_SEATS, ROOMS, TILE_WALL,
-  buildTileMap, carpetCase, wallMask,
+  CORRIDOR, GRID_H, GRID_W, MEETING_SEATS, ROOMS as DEFAULT_ROOMS, TILE_WALL,
+  buildTileMap, carpetCase, layoutFor, wallMask,
   type Facing, type RoomDef, type Seat,
 } from '../office/officeLayout';
 
@@ -50,9 +52,11 @@ interface Props {
 const BASE_W = GRID_W * TILE;   // 960
 const BASE_H = GRID_H * TILE;   // 544
 
-const DEPT_COLOR: Record<string, string> = Object.fromEntries(
-  ROOMS.map(r => [r.dept, r.accent]),
-);
+/* 부서 색 — 지금 배치의 방 강조색, 없으면 부서 팔레트 색(deptTheme 이 서버
+ * 목록을 읽어 채운다). Proxy 로 두어 아래 그리기 코드는 그대로 읽는다. */
+const DEPT_COLOR: Record<string, string> = new Proxy({} as Record<string, string>, {
+  get: (_t, k: string) => ROOMS.find(r => r.dept === k)?.accent ?? DEPT_COLORS_OFFICE[k],
+});
 
 // ── 에이전트 ─────────────────────────────────────────────
 interface PixelAgent {
@@ -113,10 +117,27 @@ interface CelebParticle {
   color: string; size: number;
 }
 
-const { tiles, roomAt } = buildTileMap();
+/* 방 배치는 부서 목록에 따라 바뀐다(officeLayout.layoutFor). 사무실은 한 번에
+ * 하나만 떠 있으므로 지금 배치를 모듈 변수로 둔다 — 길찾기·벽 판정 함수들이
+ * 인자 없이 읽는다. applyLayout() 만 바꾼다. */
+let ROOMS: RoomDef[] = DEFAULT_ROOMS;
+let { tiles, roomAt } = buildTileMap(ROOMS);
+let layoutKey = '';
+function applyLayout(rooms: RoomDef[], key: string) {
+  ROOMS = rooms;
+  ({ tiles, roomAt } = buildTileMap(rooms));
+  layoutKey = key;
+}
+
+/* 방이 없는 부서(부서가 8개를 넘을 때)는 공용 공간인 오케스트레이션 방(회의실)에
+ * 앉힌다 — 예전에는 ROOMS[0](연구실)로 떨어져 연구부 자리에 겹쳐 앉았다. */
+const commonRoom = () => ROOMS.find(r => r.dept === 'orchestration_dept') ?? ROOMS[0];
+const hasRoom = (dept: string) => ROOMS.some(r => r.dept === dept);
+/** 방 없는 부서 사람의 자리 — 회의 테이블을 끝에서부터(총괄은 앞쪽 CEO 책상을 쓴다). */
+const GUEST_SEATS = [...MEETING_SEATS].reverse();
 
 function roomOf(dept: string): RoomDef {
-  return ROOMS.find(r => r.dept === dept) ?? ROOMS[0];
+  return ROOMS.find(r => r.dept === dept) ?? commonRoom();
 }
 
 /** 타일의 발밑 지점 — 사람은 타일 아래 모서리에 선다. */
@@ -478,29 +499,59 @@ export default function PixelOffice({
     return () => { alive = false; };
   }, []);
 
+  // 방 배치 — 부서 목록이 바뀌면(부서를 만들거나 없앰) 다시 나눈다.
+  const depts = useDepartments();
+  const deptKey = depts.map(d => `${d.id}:${d.name}:${d.color}`).join('|');
+  if (deptKey !== layoutKey) {
+    const names: Record<string, string> = {};
+    for (const d of depts) names[d.id] = d.name;
+    applyLayout(layoutFor(depts.map(d => d.id), names, DEPT_COLORS_OFFICE), deptKey);
+    if (assetsRef.current) staticRef.current = paintStatic(assetsRef.current);
+  }
+
   // 에이전트 초기화 / 갱신 — 부서 안에서 자리를 하나씩 나눠 준다.
+  const placedFor = useRef('');
   useEffect(() => {
     const prev = stateRef.current.pixelAgents;
+    // 방이 다시 나뉘었으면 들고 가던 일을 접고 새 자리로 옮겨 앉힌다.
+    const relayout = placedFor.current !== deptKey;
+    placedFor.current = deptKey;
     const taken = new Map<string, number>();
-    stateRef.current.pixelAgents = agents.map((a, i) => {
+    let unseated = 0;
+    stateRef.current.pixelAgents = agents.map((a) => {
       const dept = a.department ?? 'orchestration_dept';
       const room = roomOf(dept);
-      const n = taken.get(dept) ?? 0;
-      taken.set(dept, n + 1);
-      const seat = room.seats.length ? room.seats[n % room.seats.length] : null;
+      // 방 없는 부서는 한 줄로 세어 서로 다른 회의석에 앉힌다. 자리가 모자라면
+      // 쉬는 곳(응접 소파 앞)에 선다 — 한 자리에 겹쳐 앉히지 않는다.
+      const key = hasRoom(dept) ? dept : '__guest';
+      const n = taken.get(key) ?? 0;
+      taken.set(key, n + 1);
+      const seat = hasRoom(dept) ? (room.seats[n] ?? null) : (GUEST_SEATS[n] ?? null);
+      const home = seat ? tileFoot(seat.col, seat.row) : restSpot(unseated++);
 
       const existing = prev.find(p => p.id === a.agent_id);
       if (existing) {
         existing.statusBusy = !!a.status && a.status !== 'Idle';
         existing.doing = a.doing ?? '';
         existing.seat = seat;
-        existing.home = seat ? tileFoot(seat.col, seat.row) : restSpot(i);
+        existing.home = home;
+        if (relayout) {
+          existing.x = existing.tx = home.x;
+          existing.y = existing.ty = home.y;
+          existing.path = [];
+          if (existing.carry) existing.task = null;   // '전달' 표시도 같이 접는다
+          existing.carry = null;
+          existing.queue = [];
+          existing.mode = 'stay';
+          existing.dest = null;
+          existing.face = seat?.face ?? 'down';
+        }
+        existing.dept = dept;
         existing.name = a.character_name.split(' ')[0];
         existing.sprite = faceIndex(a.character_name, a.avatar);   // 편집란에서 바꾼 캐릭터를 바로 반영
         return existing;
       }
-      // 자리 없는 사람은 응접 소파 앞에서 쉰다(i 로 흩어 겹치지 않게).
-      const start = seat ? tileFoot(seat.col, seat.row) : restSpot(i);
+      const start = home;
       return {
         id: a.agent_id,
         name: a.character_name.split(' ')[0],
@@ -529,7 +580,7 @@ export default function PixelOffice({
         speechTimer: 0,
       };
     });
-  }, [agents]);
+  }, [agents, deptKey]);
 
   // 새 메시지 → 건네기 · 작업 표시
   useEffect(() => {

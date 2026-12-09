@@ -19,9 +19,7 @@
  */
 import { useEffect, useState } from 'react';
 import { api, deptLabels, type Deliverable, type ProjectRow } from '../api';
-
-const DEPTS = ['research_dept', 'dev_dept', 'content_dept',
-  'finance_dept', 'orchestration_dept'];
+import { deptName, useDepartments } from '../departments';
 
 interface Props {
   p: ProjectRow;
@@ -30,6 +28,7 @@ interface Props {
 }
 
 export default function PlanEditor({ p, onSaved }: Props) {
+  const depts = useDepartments();
   const [open, setOpen] = useState(false);
   const [ds, setDs] = useState<Deliverable[]>([]);
   const [dw, setDw] = useState<string[]>([]);
@@ -127,8 +126,13 @@ export default function PlanEditor({ p, onSaved }: Props) {
               <select className="pj-plan-sel" value={d.dept}
                 aria-label={`산출물 ${i + 1} 담당 부서`}
                 onChange={e => setD(d.id, { dept: e.target.value })}>
-                {DEPTS.map(x => (
-                  <option key={x} value={x}>{deptLabels[x] ?? x}</option>
+                {/* 지금 있는 부서(12-09, 사용자가 꾸린다). 오케스트레이션부는 맨 끝.
+                    없어진 부서를 가리키는 옛 값은 그대로 보이게 한 칸 더 둔다. */}
+                {!depts.some(x => x.id === d.dept) && (
+                  <option value={d.dept}>{deptName(d.dept)}</option>
+                )}
+                {[...depts.filter(x => !x.system), ...depts.filter(x => x.system)].map(x => (
+                  <option key={x.id} value={x.id}>{x.name}</option>
                 ))}
               </select>
               <button className="pj-plan-del" title="이 산출물을 뺍니다"

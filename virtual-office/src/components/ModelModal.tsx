@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Icon from './Icon';
 import { api, deptLabels, ModelChoice, ProviderRow, ProvidersState } from '../api';
+import { deptName } from '../departments';
 
 const COST: Record<ProviderRow['cost'], string> = { free: '무료', plan: '구독 사용량', paid: '쓴 만큼 과금' };
 
@@ -63,7 +64,7 @@ export default function ModelModal({ onClose, notify, pick, only, onSaved, local
     const r = await api.setModelChoice(scope === 'default' ? 'default' : bobo ? 'bobo' : 'dept', scope, c);
     await load();
     setBusy(false);
-    const where = scope === 'default' ? '전체 기본' : bobo ? '보보 대화' : deptLabels[scope];
+    const where = scope === 'default' ? '전체 기본' : bobo ? '보보 대화' : deptName(scope);
     if (r?.ok) onSaved?.();
     if (r?.ok) notify('info', `${where}: ${bobo && !c?.model ? 'Hermes 설정 그대로' : choiceLabel(c, st?.providers)}`);
     else notify('error', `바꾸지 못했습니다${r?.error ? ` — ${r.error}` : ''}`);

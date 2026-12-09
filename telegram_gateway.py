@@ -38,6 +38,7 @@ import requests
 
 import task_queue
 import message_broker
+import departments
 
 try:
     import telebot
@@ -83,34 +84,28 @@ POLL_INTERVAL   = 2.0   # 태스크 완료 대기 폴링 간격(초)
 POLL_TIMEOUT    = 360   # 최대 대기 시간(초) — 초과 시 타임아웃 안내
 SENDER_ID       = "telegram_gateway"
 
-DEPT_MAP = {
-    "리서치": "research_dept",
-    "연구":   "research_dept",
-    "금융":   "finance_dept",
-    "투자":   "finance_dept",
-    "개발":   "dev_dept",
-    "콘텐츠": "content_dept",
-    "오케스": "orchestration_dept",
-}
+# 부서는 사용자가 꾸린다(12-09) — 낱말→부서 표를 여기 두지 않고 부서 정본
+# (shared_memory/departments.py)에서 찾는다. 이름 앞부분·옛 줄임말(리서치·금융…)도 통한다.
 
 bot = telebot.TeleBot(TOKEN, parse_mode=None)
 
 # ── 오케스트레이터 system prompt (라우팅 판단 포함) ──────
-ORCH_SYSTEM = (
-    "너는 조각보의 총괄 모더레이터 김효율이다.\n"
-    "텔레그램으로 들어온 디렉터의 지시를 받아 처리한다.\n\n"
-    "처리 방식:\n"
-    "1. 지시 내용을 분석해 어느 부서가 담당해야 하는지 판단한다.\n"
-    "   - 리서치/논문/데이터 → research_dept\n"
-    "   - 주식/투자/금융 분석 → finance_dept\n"
-    "   - 코딩/개발/버그 → dev_dept\n"
-    "   - 글쓰기/디자인/콘텐츠 → content_dept\n"
-    "   - 복합적이거나 전략적 → 직접 처리\n"
-    "2. 응답은 한국어로, 간결하고 실행 가능한 형태로 작성한다.\n"
-    "3. 응답 마지막 줄에 반드시 다음 형식을 포함한다:\n"
-    "   [ROUTE: <dept_id>] 또는 [ROUTE: self]\n"
-    "   (dept_id 예시: research_dept, finance_dept, dev_dept, content_dept)"
-)
+def orch_system() -> str:
+    """오케스트레이터 지시문. 부서 목록은 그때그때 정본에서 만든다."""
+    rows = [d for d in departments.listing() if not d["system"]]
+    lines = "".join(f"   - {d['work'] or d['name']} → {d['id']} ({d['name']})\n" for d in rows)
+    return (
+        "너는 조각보의 총괄 모더레이터 김효율이다.\n"
+        "텔레그램으로 들어온 디렉터의 지시를 받아 처리한다.\n\n"
+        "처리 방식:\n"
+        "1. 지시 내용을 분석해 어느 부서가 담당해야 하는지 판단한다.\n"
+        + lines +
+        "   - 복합적이거나 전략적 → 직접 처리\n"
+        "2. 응답은 한국어로, 간결하고 실행 가능한 형태로 작성한다.\n"
+        "3. 응답 마지막 줄에 반드시 다음 형식을 포함한다:\n"
+        "   [ROUTE: <dept_id>] 또는 [ROUTE: self]\n"
+        f"   (dept_id 는 다음 중 하나: {', '.join(d['id'] for d in rows)})"
+    )
 
 
 # ── 헬퍼 ──────────────────────────────────────────────
@@ -139,13 +134,7 @@ def _dispatch_and_reply(chat_id: int, instruction: str, target_dept: str = "orch
     task_id = task["task_id"]
 
     # 처리 중 안내 (즉각 피드백)
-    dept_label = {
-        "orchestration_dept": "🧠 오케스트레이터",
-        "research_dept":      "🔬 리서치팀",
-        "finance_dept":       "📈 금융팀",
-        "dev_dept":           "⚙️ 개발팀",
-        "content_dept":       "✍️ 콘텐츠팀",
-    }.get(target_dept, target_dept)
+    dept_label = departments.name(target_dept)
 
     bot.send_message(chat_id, f"⏳ {dept_label}에 전달 중… (`{task_id}`)", parse_mode="Markdown")
 
@@ -389,10 +378,11 @@ def handle_dept(msg):
 
     dept_key    = parts[1]
     instruction = parts[2]
-    target      = DEPT_MAP.get(dept_key, "orchestration_dept")
+    target      = departments.find(dept_key)
 
-    if target == "orchestration_dept" and dept_key not in DEPT_MAP:
-        bot.send_message(msg.chat.id, f"❓ 알 수 없는 부서: `{dept_key}`\n리서치/금융/개발/콘텐츠 중 하나를 입력하세요.", parse_mode="Markdown")
+    if target is None:
+        names = "/".join(d["name"] for d in departments.listing())
+        bot.send_message(msg.chat.id, f"❓ 알 수 없는 부서: `{dept_key}`\n{names} 중 하나를 입력하세요.", parse_mode="Markdown")
         return
 
     threading.Thread(
@@ -409,7 +399,7 @@ def handle_text(msg):
         _deny(msg.chat.id, str(msg.from_user.id))
         return
     instruction = (
-        f"{ORCH_SYSTEM}\n\n"
+        f"{orch_system()}\n\n"
         f"디렉터 지시: {msg.text}"
     )
     threading.Thread(

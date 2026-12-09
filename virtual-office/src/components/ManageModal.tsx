@@ -4,6 +4,7 @@ const GuideModal = lazy(() => import('./GuideModal'));
 import { api, deptColors, deptLabels, type ApprovalRow, type IntegrationStatus, type CalendarEvents, type CalendarStatus, type KbTree, type RouterStatus, type ServiceRow, type TaskRow } from '../api';
 import Icon, { type IconName } from './Icon';
 import { C } from '../theme';
+import { deptName } from '../departments';
 
 interface Props {
   onClose: () => void;
@@ -714,7 +715,7 @@ export default function ManageModal({ onClose, agentCount, globalModel }: Props)
                       )}
                       {a.department && (
                         <span style={{ color: deptColors[a.department] ?? 'var(--secondary)', marginRight: 8 }}>
-                          [{deptLabels[a.department] ?? a.department}]
+                          [{deptName(a.department)}]
                         </span>
                       )}
                       {a.label}

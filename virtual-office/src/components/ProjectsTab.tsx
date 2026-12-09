@@ -41,6 +41,7 @@ import { CiteContext, Markdown } from './GuideModal';
 import AgentChat from './AgentChat';
 import Section from './Section';
 import Icon from './Icon';
+import { deptName } from '../departments';
 
 const STATUS_LABEL: Record<ProjectStatus, string> = {
   intake:            '접수',
@@ -594,7 +595,7 @@ function Detail({ p, onRefresh }: { p: ProjectRow; onRefresh: () => void }) {
                           {state === 'done' ? '✓' : state === 'now' ? '●' : '○'}
                         </span>
                         <span className="pj-deliv-title">{d.title}</span>
-                        <span className="pj-deliv-dept">{deptLabels[d.dept] ?? d.dept}</span>
+                        <span className="pj-deliv-dept">{deptName(d.dept)}</span>
                         {(p.narrowed?.[d.id]?.dropped?.length ?? 0) > 0 && (
                           <span className="pj-narrow-tag"
                                 title={`덜어낸 것: ${p.narrowed![d.id].dropped.join(' · ')}`}>
@@ -804,7 +805,7 @@ function Detail({ p, onRefresh }: { p: ProjectRow; onRefresh: () => void }) {
               <span className="pj-step-n" aria-hidden="true">●</span>
               <span className="pj-step-phase">{PHASE_LABEL[p.inflight.phase] ?? p.inflight.phase}</span>
               <span className="pj-step-dept">
-                {deptLabels[p.inflight.dept] ?? p.inflight.dept}
+                {deptName(p.inflight.dept)}
               </span>
               <span className="pj-step-note">
                 {p.inflight.deliverable || '산출물'} — 응답을 기다리는 중
@@ -818,7 +819,7 @@ function Detail({ p, onRefresh }: { p: ProjectRow; onRefresh: () => void }) {
               <li key={s.n} className={`pj-step ${s.dead ? 'dead' : s.ok ? 'ok' : 'no'}`}>
                 <span className="pj-step-n">{s.n}</span>
                 <span className="pj-step-phase">{PHASE_LABEL[s.phase] ?? s.phase}</span>
-                <span className="pj-step-dept">{deptLabels[s.dept] ?? s.dept}</span>
+                <span className="pj-step-dept">{deptName(s.dept)}</span>
                 {s.score >= 0 && <span className="pj-step-score">{s.score}점</span>}
                 {/* 걸린 시간. 분 단위가 넘어가면 초로 쓰면 읽히지 않는다. */}
                 {!!s.secs && (
