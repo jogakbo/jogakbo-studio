@@ -36,3 +36,6 @@ jobs:
         with:
           files: dist-bundle/*.zip
           generate_release_notes: true
+          # 아래 Assets 의 'Source code' 를 받으면 화면을 빌드해야 한다(Node.js 필요). 설치판을 먼저 보이게 한다
+          body: |
+            **설치:** 아래 Assets 에서 `jogakbo-studio-날짜-커밋.zip` 을 받아 풀고 `install.ps1` 을 실행하세요. Node.js 없이 설치됩니다. `Source code` 압축은 소스에서 빌드할 때만 씁니다.

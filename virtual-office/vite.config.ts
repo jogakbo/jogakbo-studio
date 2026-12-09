@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  // 12-09: public/ 의 그림(얼굴·사무실)은 같은 이름으로 다시 그린다. 빌드마다 바뀌는 값을 주소 뒤에 붙여
+  // 브라우저가 옛 그림을 붙들지 않게 한다(사장님 화면에서 부서 얼굴이 옛 그림으로 남았다). src/assetUrl.ts
+  define: { __ASSET_V__: JSON.stringify(String(Date.now())) },
   server: {
     port: 5174,
     // API 서버가 루프백 전용이라 개발 서버도 같이 묶는다. 0.0.0.0 이면

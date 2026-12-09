@@ -29,6 +29,7 @@ export const FRAME = {
 };
 
 import { CHARACTERS } from '../components/AgentFace';
+import { av } from '../assetUrl';
 
 const BASE = 'assets/office';
 
@@ -53,9 +54,8 @@ function loadOnce(url: string): Promise<HTMLImageElement> {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error(`이미지를 불러오지 못했습니다: ${url}`));
-    // 캐시를 피하려 쿼리를 붙이지 않는다 — 다시 받는 것은 드문 일이고,
-    // 붙이면 성공한 뒤에도 매번 새로 받게 된다.
-    img.src = url;
+    // 빌드 값만 붙인다(assetUrl.ts) — 같은 빌드 안에서는 캐시되고, 그림을 다시 그린 새 빌드에서만 새로 받는다.
+    img.src = av(url);
   });
 }
 
@@ -137,7 +137,7 @@ export function loadOfficeAssets(): Promise<OfficeAssets> {
     // 묶인 것이 없으면 — 매니페스트를 새로 넣고 아직 안 묶었을 때 — ID 별로 받는다.
     // PNG 54장은 어느 쪽이든 그대로다. 줄이는 것은 JSON 왕복 24번이다.
     const bundled: Record<string, ManifestNode> | null =
-      await fetch(`${BASE}/furniture/manifests.json`)
+      await fetch(av(`${BASE}/furniture/manifests.json`))
         .then(r => (r.ok ? r.json() : null))
         .catch(() => null);
 
@@ -145,7 +145,7 @@ export function loadOfficeAssets(): Promise<OfficeAssets> {
     await Promise.all(FURNITURE_IDS.map(async id => {
       const dir = `${BASE}/furniture/${id}`;
       const manifest: ManifestNode = bundled?.[id]
-        ?? await fetch(`${dir}/manifest.json`).then(r => r.json());
+        ?? await fetch(av(`${dir}/manifest.json`)).then(r => r.json());
       // 단일 스프라이트는 파일명이 매니페스트에 없다 — id 와 같다.
       if (manifest.type === 'asset' && !manifest.file) manifest.file = `${manifest.id}.png`;
       const leaves: ManifestNode[] = [];

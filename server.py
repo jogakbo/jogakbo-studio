@@ -1167,7 +1167,11 @@ def _briefing() -> str:
         finished.append(f"프로젝트 {done_today}건 완료")
     try:
         # task_queue 에는 summary() 가 없다 — 목록에서 직접 센다.
-        tq = Counter(t.get("status") for t in task_queue.list_tasks())
+        # **최근 48시간만.** 전에는 전 기간 누적을 '최근 결과' 자리에 적어,
+        # 마지막 태스크가 2주 전인데도 "태스크 30건 완료" 라고 했다(12-09).
+        _since = (datetime.now(timezone.utc) - timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        tq = Counter(t.get("status") for t in task_queue.list_tasks()
+                     if str(t.get("updated_at") or t.get("created_at") or "") >= _since)
         if tq.get("done"):
             finished.append(f"태스크 {tq['done']}건 완료")
         if tq.get("failed"):
@@ -1195,7 +1199,8 @@ def _briefing() -> str:
     elif running:
         nxt = "돌고 있는 것이 있으니 결과를 기다리시면 됩니다."
     else:
-        nxt = '프로젝트 탭에 아이디어를 한 줄 던지면 오케스트레이터가 계획을 세웁니다.'
+        # 프로젝트 탭의 입력칸은 뺐다. 입구는 「＋ 새 프로젝트」 하나다(12-09).
+        nxt = '위의 「＋ 새 프로젝트」 로 일을 맡기면 오케스트레이터가 계획을 세웁니다.'
     lines += ["", f"다음 할 일: {nxt}"]
     return "\n".join(lines)
 
@@ -2826,8 +2831,20 @@ class Handler(BaseHTTPRequestHandler):
     # 하나만 감싸면 된다. 화면과 API 가 같은 출처라 CORS 도 필요 없다.
     def _serve_ui(self, path: str) -> None:
         if not UI_DIR.is_dir():
-            _json_resp(self, 404, {"error": "빌드된 화면이 없습니다 "
-                                            "(virtual-office 에서 npm run build)"})
+            # 사람이 브라우저로 여는 주소다. JSON 대신 읽을 수 있는 안내를 낸다(12-09 소스 압축으로 설치한 사용자가 JSON 만 봄)
+            body = ("<!doctype html><meta charset=utf-8><title>조각보</title>"
+                    "<body style='font:16px/1.7 sans-serif;max-width:40em;margin:3em auto;padding:0 1em'>"
+                    "<h1>화면 파일이 없습니다</h1>"
+                    "<p>서버는 켜졌지만 화면(virtual-office\\dist)이 빌드되지 않았습니다.</p>"
+                    "<p>GitHub 릴리스에서 <b>Source code</b> 가 아니라 <b>jogakbo-studio-날짜-커밋.zip</b>(설치판)을 받아 "
+                    "다시 풀고 install.ps1 을 실행하면 빌드 없이 설치됩니다. "
+                    "소스에서 쓰려면 virtual-office 폴더에서 <code>npm ci</code> 와 <code>npm run build</code> 를 실행하세요.</p>"
+                    "<p><a href='https://github.com/jogakbo/jogakbo-studio/releases/latest'>설치판 받기</a></p>").encode("utf-8")
+            self.send_response(503)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         rel = (path or "/").lstrip("/") or "index.html"
@@ -2877,8 +2894,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         # assets/ 는 파일명에 해시가 붙으므로 길게 캐시해도 안전하다. index.html
         # 은 그 해시를 가리키는 지도라서 캐시되면 옛 화면에 갇힌다.
-        if rel.startswith("assets/"):
+        # 12-09: 하위 폴더(assets/avatars·office 등)는 public/ 의 그림이라 이름에 해시가 없다 — 1년 캐시하면
+        # 다시 그린 그림이 안 보인다(부서 얼굴이 옛 그림으로 남았다). 그런 것은 1시간만.
+        if rel.startswith("assets/") and "/" not in rel[len("assets/"):]:
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        elif rel.startswith("assets/"):
+            self.send_header("Cache-Control", "public, max-age=3600")
         else:
             self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -2972,11 +2993,18 @@ class Handler(BaseHTTPRequestHandler):
             if _is_orchestrator(agent):
                 _json_resp(self, 400, {"error": "오케스트레이터는 지울 수 없습니다"})
                 return
+            # 휴지통으로(12-09). 전에는 파일을 바로 지워 되살릴 길이 없었다 —
+            # 프로젝트·대화와 같은 원칙(지우면 휴지통, 보보가 알림)을 따른다.
             try:
-                Path(agent["_file"]).unlink()
-                _json_resp(self, 200, {"ok": True, "deleted": agent_id})
+                moved, _ = trash.move([{"kind": "agent", "id": agent_id,
+                                        "path": agent["_file"]}], self._origin())
             except Exception as e:  # noqa: BLE001
                 _json_resp(self, 500, {"error": str(e)})
+                return
+            if not moved:
+                _json_resp(self, 500, {"error": "휴지통으로 옮기지 못했습니다"})
+                return
+            _json_resp(self, 200, {"ok": True, "deleted": agent_id, "trashed": moved[0]})
 
         # ── DELETE /api/assistant/sessions/<id>  (대화 → 휴지통)
         #

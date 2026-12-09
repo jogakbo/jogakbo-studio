@@ -123,7 +123,7 @@ export const ROOMS: RoomDef[] = [
     seats: [...finance.seats, { col: 4, row: 28, face: 'right' }],
   },
   {
-    dept: 'orchestration_dept', label: 'CEO실 · 회의실',
+    dept: 'orchestration_dept', label: '오케스트레이션부 · 회의실',
     x: 21, y: 1, w: 18, h: 32,
     floorPattern: 1, floorColor: '#eccd90', wallColor: '#f2e6cc', accent: DEPT_COLORS.orchestration_dept,
     carpet: { x: 26, y: 20, w: 8, h: 8, color: '#e9dcc0', variant: 2 },
@@ -174,7 +174,7 @@ export const ROOMS: RoomDef[] = [
     ],
   },
   {
-    dept: 'dev_dept', label: '개발실',
+    dept: 'dev_dept', label: '개발부',
     x: 41, y: 1, w: 18, h: 14,
     floorPattern: 3, floorColor: '#cc996a', wallColor: '#f2e6da', accent: DEPT_COLORS.dev_dept,
     carpet: { x: 45, y: 9, w: 7, h: 4, color: '#dcc79c', variant: 0 },

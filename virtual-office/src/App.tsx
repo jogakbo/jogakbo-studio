@@ -6,7 +6,7 @@ import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import OpsMap         from './components/OpsMap';
 // 2D 사무실은 Phaser(minify 후 1.5MB)를 끌고 온다. 정적으로 물리면 메인 탭만
 // 볼 사람도 전부 내려받는다. 탭을 열 때만 가져오도록 지연 로드한다.
-import AgentTeamModal  from './components/AgentTeamModal';
+
 import MemoryModal     from './components/MemoryModal';
 import ModelModal, { choiceLabel } from './components/ModelModal';
 import type { ModelChoice } from './api';
@@ -441,7 +441,7 @@ function MainScreen() {
   const [recentNotif,  setRecentNotif] = useState<Notification | null>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const recentNotifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [showTeam,    setShowTeam]    = useState(false);
+
   const [showMemory,  setShowMemory]  = useState(false);
   const [showModel,   setShowModel]   = useState(false);
   const [showSetup,   setShowSetup]   = useState(false);   // 처음 설정(U14)
@@ -553,6 +553,7 @@ function MainScreen() {
       if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
 
       if (showGridMenu)           { setShowGridMenu(false); return; }
+      if (notifDetail)            { setNotifDetail(null); return; }   // 알림 전문 창(맨 위에 뜬다)
       if (showNotifications)      { setShowNotifications(false); return; }
       if (drawerTaskId)           { setDrawerTaskId(null); return; }
       if (overrideTask)           { setOverrideTask(null); return; }
@@ -560,13 +561,13 @@ function MainScreen() {
       if (showModel)              { setShowModel(false); return; }
       if (showSetup)              { setShowSetup(false); return; }
       if (showMemory)             { setShowMemory(false); return; }
-      if (showTeam)               { setShowTeam(false); return; }
+
       if (showManage)             { setShowManage(false); return; }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showGridMenu, showNotifications, drawerTaskId, overrideTask,
-      showModel, showSetup, pickModel, showMemory, showTeam, showManage]);
+  }, [showGridMenu, notifDetail, showNotifications, drawerTaskId, overrideTask,
+      showModel, showSetup, pickModel, showMemory, showManage]);
   const gridMenuRef = useRef<HTMLDivElement>(null);
   /* 공통 두뇌. 예전에는 여기 하드코딩된 값이 전부라 새로고침하면 사라졌고
    * 추론에는 아무 영향도 없었다. 이제 서버(runtime_config.json)에서 읽고,
@@ -762,6 +763,9 @@ function MainScreen() {
         : ref.codetask_run ? `코드 작업 ${ref.codetask_run}` : `${deptLabels[e.sender] ?? e.sender} 알림`;
       return () => setNotifDetail({ title, text: e.payload ?? '' });
     };
+    /** 알림 한 줄에 실을 첫 줄. "개발부 보고" 만으로는 무슨 보고인지 모른다(12-09). */
+    const headLine = (p: string) => (p.replace(/^\[task-[^\]]+\]\s*/, '').replace(/[#*`]/g, '')
+      .split(/\r?\n/).map(l => l.trim()).find(l => l.length > 2) ?? '').slice(0, 60);
     const poll = () => fetch('/api/events').then(r => r.json()).then((d: { events?: Array<{ event_id: string; sender: string; target: string; payload: string; timestamp?: string; ref?: Record<string, string> }> }) => {
       const events = d.events ?? [];
       const newEvents = events.filter(e => e.event_id && !seenIds.has(e.event_id));
@@ -790,7 +794,7 @@ function MainScreen() {
           });
           toast(n, catchUp);
         } else if (isDone) {
-          const n: Notification = { id: `notif-${e.event_id}`, type: 'success', message: `${deptLabels[e.sender] ?? e.sender} 보고`, time: new Date(e.timestamp ?? Date.now()), read: false, link: routeFor(e) };
+          const n: Notification = { id: `notif-${e.event_id}`, type: 'success', message: `${deptLabels[e.sender] ?? e.sender} 보고 — ${headLine(p)}`, time: new Date(e.timestamp ?? Date.now()), read: false, link: routeFor(e) };
           setNotifications(prev => {
             if (notifSeenRef.current.dismissed.includes(n.id)) return prev;   // 지운 것은 다시 만들지 않는다
             if (prev.some(x => x.id === n.id)) return prev;
@@ -847,7 +851,8 @@ function MainScreen() {
   const ceoCount = useMemo(() => {
     const g = { live: 0, done: 0, stopped: 0 };
     for (const p of ceoProjectList) g[GROUP_OF[p.status] ?? 'live'] += 1;
-    return { pending: ceoApprovals.length, ...g };
+    return { pending: ceoApprovals.length,
+             paused: ceoProjectList.filter(p => p.status === 'paused').length, ...g };
   }, [ceoApprovals, ceoProjectList]);
 
   useEffect(() => {
@@ -1512,10 +1517,23 @@ function MainScreen() {
                   <span className="ceo-kpi-label">결재 대기</span>
                   <span className="ceo-kpi-value red">{ceoCount.pending}</span>
                 </>
-              ) : (
+              ) : ceoCount.paused === 0 ? (
                 <span className="ceo-kpi-quiet">지금 결정하실 것은 없습니다</span>
-              )}
+              ) : null}
             </button>
+            {/* 멈춘 프로젝트도 사장님 차례다(12-09). 일시정지는 결재 줄을 만들지
+                않아서, 프로젝트가 멈춰 기다려도 여기는 "결정하실 것 없음" 이었고
+                바로 아래 프로젝트 칸은 "응답 대기 1" 이라고 했다. */}
+            {ceoCount.paused > 0 && (
+              <button className="ceo-kpi-item" title="멈춘 프로젝트 보기"
+                      onClick={() => {
+                        const p = ceoProjectList.find(x => x.status === 'paused');
+                        if (p) window.dispatchEvent(new CustomEvent('mt:open-project', { detail: p.id }));
+                      }}>
+                <span className="ceo-kpi-label">멈춘 프로젝트</span>
+                <span className="ceo-kpi-value red">{ceoCount.paused}</span>
+              </button>
+            )}
             {/* 새 프로젝트 입력칸을 뺐으므로 일을 맡기는 입구는 여기다.
                 대화창을 **맡기기 모드로** 연다 — 그냥 열면 보보와의 대화가
                 되고, 프로젝트로 맡겨지지 않는다. */}
@@ -1586,7 +1604,6 @@ function MainScreen() {
         <AgentManageTab
           agents={agents}
           cycleStatus={cycleStatus}
-          onDeploy={() => setShowTeam(true)}
           onOpenProjects={() => setActiveTab('projects')}
           onAgentsChanged={() => api.listAgents().then(d => setAgents(d?.agents ?? []))}
           // **한 번짜리.** 입력창을 그 부서에 묶지 않는다 — 묶으면 보보로
@@ -2161,13 +2178,6 @@ function MainScreen() {
       )}
 
       {/* Modals */}
-      {showTeam && (
-        <AgentTeamModal
-          onClose={() => setShowTeam(false)}
-          globalModel={globalModel}
-          onGlobalModelChange={setGlobalModel}
-        />
-      )}
       {showMemory && (
         <MemoryModal onClose={() => setShowMemory(false)} />
       )}
@@ -2178,6 +2188,7 @@ function MainScreen() {
         <ModelModal
           onClose={() => { setShowModel(false); void loadBobo(); }}
           notify={pushNotif}
+          localDefault={{ value: globalModel, onChange: m => void setGlobalModel(m) }}
         />
       )}
       {boboPick && (

@@ -63,12 +63,19 @@ const PHASE_LABEL: Record<string, string> = {
   check: '기계 검사', claims: '주장 대조', narrow: '범위 좁히기',
 };
 
-function timeAgo(ts: number): string {
+/** 목록의 날짜. 하루 안이면 "n시간 전", 그보다 오래면 날짜 — "47일 전" 으로는
+ *  지난 프로젝트를 찾을 수 없다. 단계 수는 뺐다(오래 걸렸다는 뜻인지 많이
+ *  했다는 뜻인지 읽히지 않는다). */
+function fmtDay(ts: number): string {
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 60) return '방금';
   if (s < 3600) return `${Math.floor(s / 60)}분 전`;
   if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
-  return `${Math.floor(s / 86400)}일 전`;
+  const d = new Date(ts * 1000);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString('ko-KR', sameYear
+    ? { month: 'numeric', day: 'numeric' }
+    : { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
 /** CEO 현황판에서 프로젝트 카드를 눌렀을 때, 그 프로젝트가 열린 채로 뜬다.
@@ -291,6 +298,13 @@ export default function ProjectsTab({ focusId, onFocused, group = 'all', onGroup
         {shown.map(p => {
           const open = openId === p.id;
           const needsMe = p.status === 'awaiting_approval' || p.status === 'paused';
+          // 범위를 좁혀 통과한 산출물 수. '완료 · 3/3' 만 보이면 좁힌 것이
+          // 다 해낸 것처럼 읽힌다(12-09 검토 S3).
+          const narrowedN = Object.values(p.narrowed ?? {})
+            .filter(n => (n.dropped ?? []).length > 0).length;
+          // 끝난 프로젝트의 옛 지시문은 접힌 목록에서 감춘다 — 의미가 있는
+          // 것은 돌고 있거나 멈춘 프로젝트뿐이다. 펼치면 보인다.
+          const ended = p.status === 'done' || p.status === 'cancelled';
           // id 는 결재 카드에서 "산출물 열기" 로 건너올 때 스크롤 목표가 된다.
           return (
             <article key={p.id} id={`pj-${p.id}`}
@@ -311,8 +325,13 @@ export default function ProjectsTab({ focusId, onFocused, group = 'all', onGroup
                 <span className={`pj-dot ${p.status}`} aria-hidden="true" />
                 <span className="pj-title">{p.title}</span>
                 <span className="pj-status">{STATUS_LABEL[p.status]}</span>
+                {narrowedN > 0 && (
+                  <span className="pj-narrow-tag" title="검토를 통과하려고 요구 일부를 덜어낸 산출물이 있습니다">
+                    범위 좁힘 {narrowedN}
+                  </span>
+                )}
                 <span className="pj-meta">
-                  산출물 {p.progress}, {p.step_count ?? 0}단계, {timeAgo(p.created_at)}
+                  산출물 {p.progress}, {fmtDay(p.created_at)}
                 </span>
                 <span className={`pj-caret ${open ? 'open' : ''}`} aria-hidden="true">▾</span>
               </button>
@@ -329,7 +348,7 @@ export default function ProjectsTab({ focusId, onFocused, group = 'all', onGroup
                   넘는데, 1,276px 폭에 11.5px 로 깔면 한 줄이 140자가 된다 —
                   목록이 글 벽으로 변하고 카드 제목이 안 보인다.
                   카드를 펼치면 전문이 나온다. */}
-              {p.steer && (
+              {p.steer && (open || !ended) && (
                 <div className={`pj-steer-on ${open ? '' : 'clamp'}`}>
                   <span className="pj-steer-tag">지시</span>
                   <p>{p.steer}</p>
@@ -576,6 +595,12 @@ function Detail({ p, onRefresh }: { p: ProjectRow; onRefresh: () => void }) {
                         </span>
                         <span className="pj-deliv-title">{d.title}</span>
                         <span className="pj-deliv-dept">{deptLabels[d.dept] ?? d.dept}</span>
+                        {(p.narrowed?.[d.id]?.dropped?.length ?? 0) > 0 && (
+                          <span className="pj-narrow-tag"
+                                title={`덜어낸 것: ${p.narrowed![d.id].dropped.join(' · ')}`}>
+                            범위 좁힘
+                          </span>
+                        )}
                         {state === 'now' && p.status === 'running' && (
                           <span className="pj-deliv-phase">{PHASE_LABEL[p.phase] ?? p.phase}</span>
                         )}
@@ -589,20 +614,6 @@ function Detail({ p, onRefresh }: { p: ProjectRow; onRefresh: () => void }) {
                                   onClick={() => setOpenD(open ? null : d.id)}>{head}</button>
                         ) : (
                           <div className={`pj-deliv-item ${state}`}>{head}</div>
-                        )}
-                        {open && body && verifyFor === d.id && (
-                          <VerifyBox pid={p.id} did={d.id}
-                            onSaved={() => {
-                              // 방법 절에 결과가 실리므로 다시 받게 한다.
-                              setMethods(m => { const n = { ...m }; delete n[d.id]; return n; });
-                            }} />
-                        )}
-                        {open && body && methodsFor === d.id && (
-                          <div className="pj-methods">
-                            {methods[d.id]
-                              ? <Markdown src={methods[d.id]} />
-                              : <p className="pj-methods-wait">방법 기록을 불러오는 중…</p>}
-                          </div>
                         )}
                         {open && body && (
                           <div className="pj-artifact">
@@ -652,6 +663,22 @@ function Detail({ p, onRefresh }: { p: ProjectRow; onRefresh: () => void }) {
                                 </span>
                               )}
                             </div>
+                            {/* 도구줄 **아래**에 연다(12-09). 전에는 위에 끼어들어
+                                방금 누른 버튼이 화면 아래로 밀려 사라졌다. */}
+                            {verifyFor === d.id && (
+                              <VerifyBox pid={p.id} did={d.id}
+                                onSaved={() => {
+                                  // 방법 절에 결과가 실리므로 다시 받게 한다.
+                                  setMethods(m => { const n = { ...m }; delete n[d.id]; return n; });
+                                }} />
+                            )}
+                            {methodsFor === d.id && (
+                              <div className="pj-methods">
+                                {methods[d.id]
+                                  ? <Markdown src={methods[d.id]} />
+                                  : <p className="pj-methods-wait">방법 기록을 불러오는 중…</p>}
+                              </div>
+                            )}
                             {promptsFor === d.id && (
                               <div className="pj-prompts">
                                 {promptsBusy && <div className="pj-prompt-note">불러오는 중…</div>}
@@ -746,12 +773,13 @@ function Detail({ p, onRefresh }: { p: ProjectRow; onRefresh: () => void }) {
         </div>
       )}
 
-      <DialogueBlock pid={p.id} />
-
       {/* 점수 100점이 "근거와 맞춰 봤다" 인지 "그럴듯하다" 인지 화면이
           구분해 주지 않았다. 심사 이력보다 위에 둔다 — 점수를 읽기 전에
-          그 점수가 무엇에 대한 것인지 알아야 한다. */}
+          그 점수가 무엇에 대한 것인지 알아야 한다. 에이전트 대화보다도
+          위다(12-09) — 대화 수십 마디가 점수를 먼저 잔뜩 보여 줬다. */}
       <ConfidenceBox p={p} steps={steps} />
+
+      <DialogueBlock pid={p.id} />
 
       {/* 42단계 평면 목록만으로는 어느 산출물이 왜 막혔는지 사람이
           직접 재구성해야 한다. 그 재구성을 화면이 한다. */}
@@ -761,7 +789,11 @@ function Detail({ p, onRefresh }: { p: ProjectRow; onRefresh: () => void }) {
         <div className="pj-block">
           <h3 className="pj-h3">
             진행 기록
-            <span className="pj-budget">오늘 남은 호출 {p.budget_left}회</span>
+            {/* 오늘 예산은 돌고 있는 프로젝트에만 의미가 있다. 51일 전에 끝난
+                프로젝트에 붙으면 이 프로젝트의 숫자처럼 읽힌다. */}
+            {(p.status === 'running' || p.status === 'paused') && (
+              <span className="pj-budget">오늘 남은 호출 {p.budget_left}회</span>
+            )}
           </h3>
           {/* 지금 돌고 있는 호출을 맨 위에 고정한다.
               기록은 호출이 **끝난 뒤** 남으므로, 이 줄이 없으면 2분짜리

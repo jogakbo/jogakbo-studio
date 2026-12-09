@@ -51,7 +51,11 @@ function fmtTime(d: Date): string {
   const diff = now - d.getTime();
   if (diff < 60000) return '방금 전';
   if (diff < 3600000) return `${Math.floor(diff / 60000)}분 전`;
-  return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const hm = d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  // 오늘이 아니면 날짜를 붙인다(12-09). 시:분만 있으면 6주 전 보고가
+  // 오늘 밤 일처럼 읽혔다.
+  if (new Date().toDateString() === d.toDateString()) return hm;
+  return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
 }
 
 export default function NotificationBell({

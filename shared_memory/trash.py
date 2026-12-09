@@ -73,7 +73,11 @@ COLL = {"note": "notes", "task": "tasks"}
 # agent_task 는 부서에 내린 지시(task_queue 의 파일 큐)다. 위의 `task`
 # (= 사장님 할 일 목록)와 다른 것이라 이름을 따로 둔다.
 KIND_KO = {"project": "프로젝트", "note": "노트", "task": "에이전트 노트",
-           "agent_task": "태스크", "assistant_session": "보보 대화"}
+           "agent_task": "태스크", "assistant_session": "보보 대화", "agent": "에이전트"}
+
+# 에이전트(departments/<부서>/agents/*.json). 전에는 팀에서 빼면 파일을 바로
+# 지웠다 — 오래 다듬은 페르소나·지침이 ✕ 한 번에 사라졌다(12-09).
+DEPARTMENTS = ROOT / "departments"
 
 # 보보 대화(assistant_session)는 조각보가 아니라 보보(state.db)에 산다.
 # 휴지통으로 옮길 때는 **지우지 않고 가린다** — 목록에서 빠지고, 되살리면
@@ -170,7 +174,7 @@ def move(items: list[dict], origin: str) -> tuple[list[dict], list[str]]:
         rows = load()
         for it in items:
             kind, ref = str(it.get("kind") or ""), str(it.get("id") or "")
-            if not ref or kind not in ("project", "agent_task", "assistant_session", *COLL):
+            if not ref or kind not in ("project", "agent_task", "assistant_session", "agent", *COLL):
                 missing.append(f"{kind}:{ref}")
                 continue
             tid = "trs-" + uuid.uuid4().hex[:10]
@@ -213,6 +217,20 @@ def move(items: list[dict], origin: str) -> tuple[list[dict], list[str]]:
                     continue
                 entry["title"] = _clean_title(rec.get("instruction"))
                 entry["payload"] = {"record": rec}
+            elif kind == "agent":
+                # 경로는 부르는 쪽(server)이 찾아 준다. departments 밖은 받지 않는다.
+                try:
+                    f = Path(str(it.get("path") or "")).resolve()
+                    f.relative_to(DEPARTMENTS.resolve())
+                    raw = f.read_text(encoding="utf-8-sig")
+                    rec = json.loads(raw)
+                except (OSError, ValueError):
+                    missing.append(f"{kind}:{ref}")
+                    continue
+                f.unlink()
+                entry["title"] = _clean_title(rec.get("character_name") or ref)
+                entry["payload"] = {"record": rec, "raw": raw,
+                                    "path": str(f.relative_to(ROOT)).replace("\\", "/")}
             else:
                 coll = COLL[kind]
                 rec = next((r for r in ws.load(coll) if r.get("id") == ref), None)
@@ -285,6 +303,15 @@ def restore(ids: list[str] | None) -> tuple[list[dict], list[str]]:
                     fails.append(f"{e['id']}: 같은 id 의 태스크가 이미 있습니다")
                     keep.append(e)
                     continue
+            elif e["kind"] == "agent":
+                f = ROOT / str(pl.get("path") or "")
+                if not pl.get("path") or f.exists():
+                    fails.append(f"{e['id']}: 그 자리에 이미 파일이 있습니다")
+                    keep.append(e)
+                    continue
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(pl.get("raw") or json.dumps(rec, ensure_ascii=False, indent=2),
+                             encoding="utf-8")
             else:
                 coll = COLL[e["kind"]]
                 if any(r.get("id") == rec.get("id") for r in ws.load(coll)):

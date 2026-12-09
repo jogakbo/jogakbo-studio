@@ -57,6 +57,11 @@ def fetch_events() -> list[dict]:
                 events.append(data)
         except Exception:
             continue
+    # 파일 수정 시각이 아니라 이벤트에 적힌 시각으로 줄 세운다(12-09).
+    # 파일이 복사·이동되면 수정 시각이 바뀌어, 10-24 사건이 11-26 사이에
+    # 끼고 "최근 50건" 에 6주 전 알림이 들어왔다. 시각이 없는 옛 이벤트는
+    # 맨 앞(가장 오래된 쪽)으로 간다. 같은 형식(…Z)이라 문자열 비교로 충분하다.
+    events.sort(key=lambda e: str(e.get("timestamp") or ""))
     return events
 
 

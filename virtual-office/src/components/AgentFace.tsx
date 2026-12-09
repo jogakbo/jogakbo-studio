@@ -14,6 +14,7 @@
 import type { CSSProperties } from 'react';
 import { C } from '../theme';
 import CHARS from '../office/characters.json';
+import { av } from '../assetUrl';
 
 export interface Character { id: number; name: string; desc: string; reserved: boolean }
 export const CHARACTERS: Character[] = CHARS as Character[];
@@ -54,7 +55,7 @@ export default function AgentFace({ name, avatar, color, size = 28, style }: {
   return (
     <span className="agent-face" aria-hidden="true"
           style={{ width: size, height: size, background: c + '26', boxShadow: `inset 0 0 0 1px ${c}55`, ...style }}>
-      <img src={`/assets/avatars/face_${faceIndex(name, avatar)}.png`} alt="" draggable={false} />
+      <img src={av(`/assets/avatars/face_${faceIndex(name, avatar)}.png`)} alt="" draggable={false} />
     </span>
   );
 }

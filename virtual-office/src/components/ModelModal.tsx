@@ -23,9 +23,11 @@ interface Props {
   /** 'bobo' 면 채팅창에서 연 '보보 대화 모델' 창: 그 칸만 보이고 저장한다. */
   only?: 'bobo';
   onSaved?: () => void;
+  /** 로컬 기본 모델(runtime_config.json 의 global_model). 전체 설정 창에서만. */
+  localDefault?: { value: string; onChange: (m: string) => void };
 }
 
-export default function ModelModal({ onClose, notify, pick, only, onSaved }: Props) {
+export default function ModelModal({ onClose, notify, pick, only, onSaved, localDefault }: Props) {
   const [st, setSt] = useState<ProvidersState | null>(null);
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<'pick' | 'calls'>('pick');
@@ -177,8 +179,50 @@ export default function ModelModal({ onClose, notify, pick, only, onSaved }: Pro
                 )}
               </div>
             </div>
+
+            {/* 로컬 기본 모델(공통 두뇌). 전에는 에이전트 탭 「신규 배포」 로
+                여는 「내 AI 팀」 창 귀퉁이에 있었고, 고르는 순간 저장됐으며,
+                글을 못 쓰는 임베딩 모델(bge-m3)까지 목록에 있었다(12-09). */}
+            {!pick && !only && scope === 'default' && localDefault && (
+              <LocalDefault {...localDefault} busy={busy} />
+            )}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** 임베딩 전용 모델. 글을 쓰지 못하므로 두뇌 목록에서 뺀다. */
+const EMBED_RE = /bge|embed|nomic|mxbai|e5-|minilm/i;
+
+function LocalDefault({ value, onChange, busy }: {
+  value: string; onChange: (m: string) => void; busy: boolean;
+}) {
+  const [models, setModels] = useState<string[]>([]);
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    void api.listModels().then(d => setModels((d?.models ?? []).map(x => x.id).filter(id => !EMBED_RE.test(id))));
+  }, []);
+  useEffect(() => { setDraft(value); }, [value]);
+  return (
+    <div className="md-local">
+      <p className="md-note">
+        <b>로컬로 돌 때의 기본 모델</b> — 위에서 「자동」 이고 라우터를 못 쓸 때,
+        또는 로컬로 지정한 부서가 모델을 따로 고르지 않았을 때 씁니다. 모든 부서에 걸립니다.
+      </p>
+      <div className="md-local-row">
+        <select className="hm-model-select" value={draft} aria-label="로컬 기본 모델"
+                onChange={e => setDraft(e.target.value)}>
+          {models.length === 0 && <option value={draft}>{draft || '불러오는 중…'}</option>}
+          {models.map(m => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <button className="hm-save-btn" disabled={busy || !draft || draft === value}
+                onClick={() => {
+                  if (window.confirm(`로컬 기본 모델을 ${draft} 로 바꿀까요?\n모든 부서에 걸립니다.`)) onChange(draft);
+                }}>
+          바꾸기
+        </button>
       </div>
     </div>
   );

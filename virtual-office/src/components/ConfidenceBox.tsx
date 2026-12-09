@@ -45,6 +45,17 @@ const GROUNDING_RE = /근거|출처|실측|지어|추정|확인할 수 없|자�
  * 그래서 둘을 함께 요구한다 — 단서 표현 + 근거 관련 단어. */
 const CAVEAT_RE = /불일치|단,|다만|그러나|하지만|아쉬|미흡|부정확|권장|주의|확인 필요|어긋/;
 
+/** 단서가 시작되는 곳부터 보여 준다(provenance.caveat_excerpt 와 같은 규칙).
+ *  통과 검토는 칭찬으로 시작해서, 앞에서 자르면 경고 밑에 칭찬만 남는다. */
+function caveatExcerpt(note: string, size = 220): string {
+  const text = note.split(/\s+/).join(' ').trim();
+  const m = CAVEAT_RE.exec(text);
+  if (!m) return text.slice(0, size);
+  const start = m.index;
+  return (start ? '…' : '') + text.slice(start, start + size)
+    + (start + size < text.length ? '…' : '');
+}
+
 interface Line { text: string; note?: string }
 
 function build(p: ProjectRow, steps: ProjectStep[]) {
@@ -54,13 +65,41 @@ function build(p: ProjectRow, steps: ProjectStep[]) {
   const cursor = p.cursor ?? 0;
 
   const verified: Line[] = [];
+  const reviewed: Line[] = [];
   const assumed: Line[] = [];
   const missing: Line[] = [];
 
-  // ── 검증됨 ── 조회된 자료가 있었던 것만. 자료가 없으면 검증은 불가능하다.
-  if (names.length > 0) {
+  /* ── 확인됨 ── 모델의 자기 평가가 아닌 것만 넣는다(12-09).
+   *
+   * 전에는 "자료를 조회했다" 와 "모델 검토가 통과시켰다" 가 이 칸에 들어갔다.
+   * 조회는 확인이 아니고, 모델 검토 통과는 이 상자가 경계하는 바로 그
+   * "점수와 같은 성질의 답" 이다. 같은 산출물의 방법 절이 "사람이 표본
+   * 검증하지 않았습니다" 라고 적는 동안 여기는 「검증됨 3」 이라고 했다.
+   * 이제 기계 검사(checks.py)와 주장별 근거 대조만 센다. 그 둘은 그런
+   * 단계가 생긴 뒤의 프로젝트에만 있다. */
+  const checks = steps.filter(s => s.phase === 'check');
+  const claims = steps.filter(s => s.phase === 'claims');
+  if (checks.length > 0) {
+    const bad = checks.filter(s => !s.ok).length;
     verified.push({
-      text: `근거 자료 ${names.length}종을 실제로 조회했습니다`,
+      text: `기계 검사 ${checks.length}회 — 걸려서 되돌린 것 ${bad}회`,
+      note: '논문 번호 · 링크 · 경로 · 인용문을 코드가 직접 대조했습니다. '
+        + (checks.filter(s => s.ok).map(s => s.note).filter(Boolean).slice(-2).join(' / ') || ''),
+    });
+  }
+  const lastClaims = claims.filter(s => s.ok);
+  if (lastClaims.length > 0) {
+    verified.push({
+      text: `주장별 근거 대조 ${lastClaims.length}건`,
+      note: lastClaims.map(s => s.note).join(' / ')
+        + ' — 문장마다 근거 카드와 맞춰 본 결과입니다(대조는 모델이 합니다).',
+    });
+  }
+
+  // ── 모델 검토 ── 참고로만. 검토자도 모델이다.
+  if (names.length > 0) {
+    reviewed.push({
+      text: `근거 자료 ${names.length}종을 조회했습니다`,
       note: names.join(' · '),
     });
   }
@@ -70,13 +109,13 @@ function build(p: ProjectRow, steps: ProjectStep[]) {
   const grounding = reviews.filter(s => !s.ok && GROUNDING_RE.test(s.note ?? ''));
 
   if (passed.length > 0 && names.length > 0) {
-    verified.push({
-      text: `검토 ${passed.length}건이 근거 자료를 옆에 두고 통과시켰습니다`,
-      note: '부서 1차 · 오케스트레이터 2차 두 단계를 모두 통과한 것만 셉니다.',
+    reviewed.push({
+      text: `모델 검토 ${passed.length}건이 통과시켰습니다`,
+      note: '부서 1차 · 오케스트레이터 2차. 사람이 읽은 것이 아닙니다.',
     });
   }
   if (grounding.length > 0) {
-    verified.push({
+    reviewed.push({
       text: `근거 없는 서술을 ${grounding.length}번 반려해 걷어냈습니다`,
       note: '검토자가 "자료에 없는 수치" 로 되돌려 보낸 횟수입니다. '
         + '많을수록 걸러진 양이 많다는 뜻입니다.',
@@ -98,7 +137,7 @@ function build(p: ProjectRow, steps: ProjectStep[]) {
     assumed.push({
       text: '통과시키면서 근거 문제를 함께 적은 검토가 있습니다'
         + (s.score != null ? ` (${s.score}점)` : ''),
-      note: (s.note ?? '').slice(0, 220),
+      note: caveatExcerpt(s.note ?? ''),
     });
   }
 
@@ -117,11 +156,17 @@ function build(p: ProjectRow, steps: ProjectStep[]) {
   }
 
   // ── 못 함 ── 덜어낸 요구와 손대지 않은 산출물.
+  //
+  // 산출물 하나에 한 줄. 전에는 덜어낸 항목마다 같은 사유를 통째로 다시
+  // 적어, 넷을 덜어내면 같은 문단이 네 번 나왔다.
   for (const [did, nw] of Object.entries(narrowed)) {
     const title = ds.find(d => d.id === did)?.title ?? did;
-    for (const x of nw.dropped ?? []) {
-      missing.push({ text: x, note: `${title} — ${nw.why || '근거가 없어 범위에서 뺐습니다'}` });
-    }
+    const dropped = nw.dropped ?? [];
+    if (!dropped.length) continue;
+    missing.push({
+      text: `${title} — 범위를 좁혔습니다: ${dropped.join(' · ')}`,
+      note: nw.why || '근거가 없어 범위에서 뺐습니다',
+    });
   }
   // cursor 는 "몇 번째 산출물을 작업 중인가" 다. 그보다 뒤는 아직 통과하지
   // 못한 것이고, 그중 첫 번째가 지금 붙들려 있는 것이다. 완료된 프로젝트는
@@ -136,20 +181,23 @@ function build(p: ProjectRow, steps: ProjectStep[]) {
     });
   }
 
-  return { verified, assumed, missing };
+  return { verified, reviewed, assumed, missing };
 }
 
 interface Props { p: ProjectRow; steps: ProjectStep[] }
 
 export default function ConfidenceBox({ p, steps }: Props) {
-  const { verified, assumed, missing } = useMemo(() => build(p, steps), [p, steps]);
-  const total = verified.length + assumed.length + missing.length;
+  const { verified, reviewed, assumed, missing } = useMemo(() => build(p, steps), [p, steps]);
+  const total = verified.length + reviewed.length + assumed.length + missing.length;
   if (total === 0) return null;
 
-  const cols: { key: string; title: string; hint: string; rows: Line[] }[] = [
-    { key: 'ok', title: '검증됨', hint: '자료와 맞춰 본 것', rows: verified },
-    { key: 'assume', title: '가정함', hint: '맞춰 볼 자료가 없던 것', rows: assumed },
-    { key: 'gap', title: '못 함', hint: '끝내 채우지 못한 것', rows: missing },
+  const cols: { key: string; title: string; hint: string; rows: Line[]; none: string }[] = [
+    { key: 'ok', title: '확인됨', hint: '기계 검사 · 주장별 근거 대조', rows: verified,
+      none: '기록 없음 — 이 프로젝트는 그 단계가 생기기 전에 돌았거나 거치지 않았습니다. '
+        + '사람이 확인하려면 산출물의 「표본 검증」.' },
+    { key: 'review', title: '모델 검토', hint: '참고 — 검토자도 모델입니다', rows: reviewed, none: '없음' },
+    { key: 'assume', title: '가정함', hint: '맞춰 볼 자료가 없던 것', rows: assumed, none: '없음' },
+    { key: 'gap', title: '못 함', hint: '끝내 채우지 못한 것', rows: missing, none: '없음' },
   ];
 
   return (
@@ -167,7 +215,7 @@ export default function ConfidenceBox({ p, steps }: Props) {
               <span className="conf-hint">{c.hint}</span>
             </div>
             {c.rows.length === 0 ? (
-              <p className="conf-none">없음</p>
+              <p className="conf-none">{c.none}</p>
             ) : (
               <ul className="conf-list">
                 {c.rows.map((r, i) => (
@@ -182,8 +230,8 @@ export default function ConfidenceBox({ p, steps }: Props) {
         ))}
       </div>
       <p className="conf-basis">
-        이 표는 모델에게 묻지 않고, 러너가 남긴 기록(조회한 자료 목록 · 반려
-        사유 원문 · 덜어낸 요구)만으로 계산합니다. 모델에게 "확인했니" 를
+        이 표는 모델에게 묻지 않고, 러너가 남긴 기록(검사 · 대조 결과 · 조회한
+        자료 목록 · 반려 사유 원문 · 덜어낸 요구)만으로 계산합니다. 모델에게 "확인했니" 를
         물으면 점수와 같은 성질의 답이 돌아올 뿐입니다.
       </p>
     </div>

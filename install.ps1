@@ -69,15 +69,39 @@ if ($LASTEXITCODE) { throw '패키지를 설치하지 못했습니다. 인터넷
 Write-Host '  설치했습니다.'
 
 Step 3 '화면 파일'
-if (-not (Test-Path (Join-Path $here 'virtual-office\dist\index.html'))) {
-    if (Get-Command npm -ErrorAction SilentlyContinue) {
-        Push-Location (Join-Path $here 'virtual-office'); npm ci; npm run build; Pop-Location
-    } else {
-        Write-Host '  화면 파일(virtual-office\dist)이 없습니다. 설치판 zip 을 다시 받거나 Node.js 로 빌드해 주세요.' -ForegroundColor Yellow
+$distIndex = Join-Path $here 'virtual-office\dist\index.html'
+$getZip = '  GitHub 릴리스의 "Source code" 가 아니라 jogakbo-studio-날짜-커밋.zip(설치판)을 받으면 빌드 없이 설치됩니다.'
+if (-not (Test-Path $distIndex)) {
+    Write-Host '  화면 파일이 없어 직접 빌드합니다(소스 압축으로 받은 경우).'
+    if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Get-Command npm -ErrorAction SilentlyContinue)) {
+        Write-Host '  Node.js 가 없어 빌드할 수 없습니다.' -ForegroundColor Yellow
+        Write-Host $getZip -ForegroundColor Yellow
         exit 1
     }
+    # npm run 은 cmd.exe 로 돈다. 경로에 & 가 있으면(예: C:\Users\EH R&C) cmd 가 거기서 명령을 끊어 빌드가 깨진다(12-09).
+    # 그래서 npm ci 만 npm 으로 하고, 빌드 단계는 node 로 직접 부른다(package.json 의 prebuild·build 와 같은 순서).
+    Push-Location (Join-Path $here 'virtual-office')
+    try {
+        npm ci --no-audit --no-fund --loglevel=error
+        if ($LASTEXITCODE) { throw "npm ci 실패(코드 $LASTEXITCODE)" }
+        foreach ($s in @(@('scripts\bundle-furniture-manifests.mjs'), @('node_modules\typescript\bin\tsc'), @('node_modules\vite\bin\vite.js', 'build'))) {
+            & node @s
+            if ($LASTEXITCODE) { throw "빌드 실패: node $($s -join ' ') (코드 $LASTEXITCODE)" }
+        }
+    } catch {
+        Write-Host "  $_" -ForegroundColor Red
+        Write-Host $getZip -ForegroundColor Yellow
+        exit 1
+    } finally { Pop-Location }
+    if (-not (Test-Path $distIndex)) {
+        Write-Host '  빌드가 끝났는데 화면 파일(virtual-office\dist\index.html)이 없습니다.' -ForegroundColor Red
+        Write-Host $getZip -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host '  빌드했습니다.'
+} else {
+    Write-Host '  있습니다.'
 }
-Write-Host '  있습니다.'
 
 Step 4 '로컬 모델(Ollama) - 선택'
 $ollama = (Get-Command ollama -ErrorAction SilentlyContinue) -or (Test-Path "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe")
@@ -100,6 +124,8 @@ if (-not $NoShortcut) {
     $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$here\jogakbo.ps1`" start -Port $Port"
     $lnk.WorkingDirectory = $here
     $lnk.Description = '조각보 스튜디오 켜기'
+    $ico = Join-Path $here 'virtual-office\public\jogakbo.ico'      # 대상이 powershell.exe 라 지정하지 않으면 파워셸 아이콘이 뜬다
+    if (Test-Path $ico) { $lnk.IconLocation = "$ico,0" }
     $lnk.Save()
     Write-Host '  바탕화면에 "조각보"를 만들었습니다.'
 } else { Write-Host '  건너뜁니다.' }

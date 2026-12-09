@@ -119,7 +119,9 @@ export default function VerifyBox({ pid, did, onSaved }: Props) {
         return (
           <div key={c.id} className="pj-verify-card">
             <div className="pj-verify-top">
-              <a href={c.paper?.url || `https://arxiv.org/abs/${c.id}`}>arXiv:{c.id}</a>
+              {/* 새 탭으로. 같은 탭에서 열리면 고르던 판정이 사라진다. */}
+              <a href={c.paper?.url || `https://arxiv.org/abs/${c.id}`}
+                 target="_blank" rel="noreferrer">arXiv:{c.id}</a>
               {/* 세 상태를 섞지 않는다 — 조회 실패는 '없음' 이 아니다. */}
               {found === true && <span className="tag ok">실재 확인</span>}
               {found === false && <span className="tag no">arXiv 에 없음</span>}
@@ -133,7 +135,7 @@ export default function VerifyBox({ pid, did, onSaved }: Props) {
               )}
             </div>
 
-            <p className="pj-verify-claim"><b>문서의 주장</b> {c.claim}</p>
+            <p className="pj-verify-claim"><b>문서의 주장</b> {c.claim.replace(/\*\*|`|^#+\s*/gm, '').replace(/(^|\s)\*\s/g, '$1· ')}</p>
             <p className="pj-verify-real">
               <b>실제 논문</b>{' '}
               {found === true

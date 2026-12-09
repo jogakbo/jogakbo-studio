@@ -4011,6 +4011,14 @@ textarea:focus-visible {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pj-status { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+/* 범위를 좁혀 통과한 것. 경고색이 아니라 '주의해서 읽을 것' 정도의 무게 —
+   좁힌 것은 사고가 아니지만, 다 해낸 것과 같아 보이면 안 된다. */
+.pj-narrow-tag {
+  flex-shrink: 0; padding: 1px 8px; border-radius: 99px;
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+  color: var(--d-finance); border: 1px solid var(--d-finance);
+  background: var(--bg3);
+}
 .pj-meta {
   font-size: 12px; color: var(--muted); opacity: 0.75; flex-shrink: 0;
   font-variant-numeric: tabular-nums;
@@ -4847,6 +4855,8 @@ button.pj-deliv-item[aria-expanded="true"] { background: var(--glass-hi); border
 .conf-col.ok     { border-left-color: var(--ok); }
 .conf-col.assume { border-left-color: var(--d-finance); }
 .conf-col.gap    { border-left-color: var(--muted); }
+.conf-col.review { border-left-color: var(--border); }
+.conf-col.review > .conf-col-head b { color: var(--text2); }
 
 .conf-col-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .conf-col-head b { font-size: 13px; }
@@ -7653,6 +7663,10 @@ button.pj-deliv-item[aria-expanded="true"] { background: var(--glass-hi); border
 .md-models { min-width: 0; }
 .md-note { margin: 0 0 8px; font-size: 13px; line-height: 1.6; color: var(--muted); }
 .md-note a { color: var(--primary-text); }
+.md-local { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.md-local-row { display: flex; gap: 8px; align-items: center; }
+.md-local-row .hm-model-select { flex: 1; }
+.md-local-row .hm-save-btn { width: auto; margin: 0; padding: 6px 16px; }
 .md-why { margin: 0 0 8px; font-size: 13px; color: var(--warn-text); }
 .md-use { margin: 0 0 12px; display: inline-flex; text-decoration: none; }
 .md-search { width: 100%; margin-bottom: 8px; }
@@ -7832,6 +7846,11 @@ button.pj-deliv-item[aria-expanded="true"] { background: var(--glass-hi); border
 
 /* ── 에이전트 편집란: 캐릭터 고르기(12-08) ── */
 .pem-hint { font-weight: 400; color: var(--muted2); margin-left: 6px; }
+.pem-hint.over { color: var(--danger); }
+.pem-link {
+  margin-left: 8px; padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: 12px; font-weight: 500; color: var(--primary-text); text-decoration: underline;
+}
 .pem-note { font-size: 12px; color: var(--muted); padding: 8px 10px; border-radius: 8px; background: var(--bg3); }
 .pem-chars {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 6px;

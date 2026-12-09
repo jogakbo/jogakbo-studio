@@ -7,10 +7,12 @@ jogakbo/studio 는 비공개로 둔다(옛 히스토리에 비공개 위키 내�
 from __future__ import annotations
 
 import argparse
+import io
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -89,15 +91,23 @@ def main() -> int:
         if child.name == ".git":
             continue
         shutil.rmtree(child) if child.is_dir() else child.unlink()
+    # 작업 폴더가 아니라 커밋된 HEAD 에서 꺼낸다. 작업 폴더를 복사하면 다른 작업의 커밋 안 한 수정이 섞이고,
+    # 새 파일은 빠져 빌드가 깨진다(12-09: 고친 파일은 따라가고 새 departments.ts 는 빠져 tsc 실패).
+    tar = subprocess.run(["git", "-C", str(ROOT), "archive", "HEAD"], capture_output=True, check=True).stdout
+    want = set(files())
+    extra = {src: to for src, to in EXTRA.items()}
     n = 0
-    for p in files():
-        t = dest / p
-        t.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / p, t); n += 1
-    for src, to in EXTRA.items():
-        t = dest / to
-        t.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / src, t); n += 1
+    with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
+        for m in tf.getmembers():
+            if not m.isfile():
+                continue
+            for to in ([m.name] if m.name in want else []) + ([extra[m.name]] if m.name in extra else []):
+                t = dest / to
+                t.parent.mkdir(parents=True, exist_ok=True)
+                t.write_bytes(tf.extractfile(m).read()); n += 1
+    dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain"], capture_output=True, text=True).stdout.strip()
+    if dirty:
+        print(f"참고: 작업 폴더에 커밋 안 한 변경 {len(dirty.splitlines())}건이 있어 공개본에는 넣지 않았습니다(HEAD 기준).")
     bad = scan(dest)
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     print(f"{dest}  ({n}개 파일, 원본 studio {head})")

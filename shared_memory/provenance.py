@@ -62,6 +62,22 @@ CAVEAT_WORDS = ("불일치", "단,", "다만", "그러나", "하지만", "아쉬
                 "부정확", "권장", "주의", "확인 필요", "어긋")
 
 
+def caveat_excerpt(note: str, size: int = 180) -> str:
+    """검토문에서 **단서가 시작되는 곳부터** 잘라 보여 준다.
+
+    전에는 앞에서 180자를 잘랐다. 통과 검토는 칭찬으로 시작하고 단서는
+    뒤에 온다("…모두 근거 자료에 존재합니다. … 다만, 저장소 인용 정보가
+    누락되어"). 앞만 보이면 경고 밑에 칭찬만 남아 거짓 경보처럼 읽혔다(12-09).
+    """
+    text = " ".join(note.split())
+    hits = [i for i in (text.find(w) for w in CAVEAT_WORDS) if i >= 0]
+    if not hits:
+        return text[:size]
+    start = min(hits)
+    out = text[start:start + size]
+    return ("…" if start else "") + out + ("…" if start + size < len(text) else "")
+
+
 def plan_digest(plan: dict) -> str:
     """착수 승인 시점의 계획 지문 — 사전 등록에 해당한다.
 
@@ -299,7 +315,7 @@ def methods_section(p: dict, d: dict) -> str:
           f"{len(flagged_pass)}건** 있습니다. 점수만 보면 통과이지만 "
           "검토자가 어긋남을 알고 있었습니다:")
         for s in flagged_pass[:2]:
-            A(f"  - ({s.get('score', '?')}점) {' '.join((s.get('note') or '').split())[:180]}")
+            A(f"  - ({s.get('score', '?')}점) {caveat_excerpt(s.get('note') or '')}")
     A("")
     A("**검토는 사람이 하지 않았습니다.** 부서 1차와 오케스트레이터 2차 모두 "
       "모델입니다. 사람의 감독은 **착수 승인**과 **파일 저장 결재** 두 지점에만 "

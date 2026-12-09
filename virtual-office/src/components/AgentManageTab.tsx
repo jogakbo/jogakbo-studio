@@ -6,6 +6,7 @@ import AgentChat from './AgentChat';
 import Icon from './Icon';
 import AgentFace, { CHARACTERS, KING, faceIndex } from './AgentFace';
 import { C } from '../theme';
+import { av } from '../assetUrl';
 
 /* 픽셀 오피스는 열어 볼 때까지 필요 없다.
  *
@@ -18,7 +19,6 @@ interface Props {
   agents: AgentSummary[];
   /** 픽셀 오피스의 가동 표시. 'stopped' 가 아니면 돌고 있는 것으로 본다. */
   cycleStatus: string;
-  onDeploy: () => void;
   onDeptChat: (dept: string, msg: string) => void;
   /** 프로젝트 탭으로. 여기는 보는 곳이고, 일은 저기서 시작한다. */
   onOpenProjects?: () => void;
@@ -112,10 +112,18 @@ function deptName(id: string): string {
   return deptLabels[id] ?? id;
 }
 
+/** 오늘이면 시:분, 아니면 월/일 시:분. 시각만 있으면 며칠에 걸친 줄이
+ *  오늘 일처럼 읽힌다(12-09). */
 function fmtTime(ts?: string) {
   if (!ts) return '';
-  return new Date(ts).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  const d = new Date(ts);
+  const hm = d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return new Date().toDateString() === d.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
 }
+
+/** 사람이 볼 일이 아닌 시스템 사건. 피드에서는 한 줄로 묶는다 —
+ *  40줄이 전부 "디스패처 데몬 시작" 이던 때가 있었다. */
+const isSystemEvent = (e: FeedEvent) => /디스패처 데몬 시작/.test(e.payload ?? '');
 
 function cleanPayload(raw: string): string {
   const s = raw.trim().replace(/^\[task-[^\]]+\]\s*/g, '');
@@ -137,19 +145,46 @@ function cleanPayload(raw: string): string {
 /** 에이전트 편집란. agent_id 가 비어 있으면 새로 만든다(그 부서에).
  *  캐릭터는 한국 전통 복식 28종에서 고른다. 0번(임금)은 오케스트레이터 전용이라 다른 사람은 고를 수 없고,
  *  오케스트레이터는 임금으로 고정이라 고르기 칸을 잠근다. */
+/* 프롬프트에 들어가는 길이(bridge/agent_dispatcher.py dept_roster). 칸마다
+ * 이만큼, 부서 전체 900자에서 잘린다. 넘게 쓰면 뒷부분은 조용히 버려졌다. */
+const PROMPT_CUT = 260;
+
+/* 역할은 고르기다(12-09). 프로젝트 러너가 이 영어 값으로 검토자·총괄을
+ * 고른다(project_runner._who: "QA Engineer", "Project Manager" …). 자유
+ * 입력이면 "검증" 으로 고쳐 쓰는 순간 검토자 선택이 조용히 바뀌었다. */
+const ROLE_CHOICES = Object.keys(ROLE_KO)
+  .filter(k => k !== 'master orchestrator')
+  .map(k => ({ value: k.replace(/\b\w/g, c => c.toUpperCase()).replace('Qa ', 'QA '), label: ROLE_KO[k] }));
+
+/** 새 에이전트의 기본 역할 — 그 부서에서 실제로 쓰는 사람. */
+const DEFAULT_ROLE: Record<string, string> = {
+  research_dept: 'Research Crawler', dev_dept: 'Software Engineer',
+  finance_dept: 'Financial Analyst', content_dept: 'Content Writer',
+};
+
 function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (updated?: AgentDetail) => void }) {
   const isNew = !agent.agent_id;
   const isKing = /orchestrator/i.test(agent.role ?? '') && agent.department === 'orchestration_dept';
   const [form, setForm] = useState({
     character_name: agent.character_name ?? '',
-    role: agent.role ?? '',
+    // 대소문자만 다른 옛 값은 고르기 값에 맞춘다 — 러너는 대소문자까지 같아야 알아본다.
+    role: ROLE_CHOICES.find(r => r.value.toLowerCase() === (agent.role ?? '').trim().toLowerCase())?.value ?? agent.role ?? '',
     persona: agent.persona ?? '',
     base_prompt: agent.base_prompt ?? '',
     preferred_model: agent.preferred_model ?? '',
     avatar: isKing ? KING : faceIndex(agent.character_name ?? '', agent.avatar),
   });
+  const [dept, setDept] = useState(agent.department || 'research_dept');
+  const [showChars, setShowChars] = useState(isNew);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  // Escape 로 닫는다. 다른 창은 다 그런데 이 창만 안 닫혔다.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const save = async () => {
     if (!form.character_name.trim()) { setError('이름을 적어 주세요.'); return; }
@@ -159,7 +194,7 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
       const r = await fetch(isNew ? '/api/agents' : `/api/agents/${agent.agent_id}`, {
         method: isNew ? 'POST' : 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isNew ? { ...form, department: agent.department } : form),
+        body: JSON.stringify(isNew ? { ...form, department: dept } : form),
       });
       const d = await r.json();
       if (d.ok) onClose(d.agent);
@@ -171,7 +206,7 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
     }
   };
 
-  const deptId = agent.department ?? 'orchestration_dept';
+  const deptId = isNew ? dept : (agent.department ?? 'orchestration_dept');
   const meta = DEPT_META[deptId] ?? DEPT_META['orchestration_dept'];
   const color = deptColor(deptId);
 
@@ -188,11 +223,56 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
         </div>
 
         <div className="pem-body">
+          {isNew && (
+            <div className="pem-row">
+              <label className="pem-label">부서</label>
+              <select className="pem-input" value={dept} onChange={e => {
+                const next = e.target.value;
+                // 역할을 아직 안 건드렸으면 그 부서의 일하는 역할로 맞춘다.
+                setForm(f => (f.role === DEFAULT_ROLE[dept] ? { ...f, role: DEFAULT_ROLE[next] ?? f.role } : f));
+                setDept(next);
+              }}>
+                {DEPT_ORDER.filter(d => d !== 'orchestration_dept').map(d => (
+                  <option key={d} value={d}>{deptName(d)} — {DEPT_META[d]?.role}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="pem-row">
-            <label className="pem-label">캐릭터 <span className="pem-hint">{CHARACTERS[form.avatar]?.name} · {CHARACTERS[form.avatar]?.desc}</span></label>
+            <label className="pem-label">이름</label>
+            <input className="pem-input" value={form.character_name} maxLength={20}
+              onChange={e => setForm(f => ({ ...f, character_name: e.target.value }))} />
+          </div>
+          <div className="pem-row">
+            <label className="pem-label">
+              역할 <span className="pem-hint">프로젝트에서 누가 쓰고 누가 검토할지를 이 값으로 정합니다</span>
+            </label>
+            {isKing
+              ? <div className="pem-note">총괄(오케스트레이터)로 고정입니다.</div>
+              : (
+                <select className="pem-input" value={form.role}
+                  onChange={e => setForm(f => ({ ...f, role: e.target.value }))}>
+                  {!ROLE_CHOICES.some(r => r.value.toLowerCase() === form.role.trim().toLowerCase()) && (
+                    <option value={form.role}>{form.role || '(고르세요)'}</option>
+                  )}
+                  {ROLE_CHOICES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                </select>
+              )}
+          </div>
+          {/* 캐릭터는 접어 둔다 — 27칸이 창 위쪽 절반을 차지해 이름·지침을
+              보려면 스크롤해야 했다. 새로 만들 때만 펼친 채로 연다. */}
+          <div className="pem-row">
+            <label className="pem-label">
+              캐릭터 <span className="pem-hint">{CHARACTERS[form.avatar]?.name} · {CHARACTERS[form.avatar]?.desc}</span>
+              {!isKing && (
+                <button type="button" className="pem-link" onClick={() => setShowChars(v => !v)}>
+                  {showChars ? '접기' : '바꾸기'}
+                </button>
+              )}
+            </label>
             {isKing
               ? <div className="pem-note">오케스트레이터는 임금(익선관·곤룡포)으로 고정입니다.</div>
-              : (
+              : showChars && (
                 <div className="pem-chars" role="radiogroup" aria-label="캐릭터">
                   {CHARACTERS.filter(c => !c.reserved).map(c => (
                     <button key={c.id} type="button" role="radio" aria-checked={form.avatar === c.id}
@@ -200,7 +280,7 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
                       style={form.avatar === c.id ? { borderColor: color } : undefined}
                       title={`${c.name} — ${c.desc}`}
                       onClick={() => setForm(f => ({ ...f, avatar: c.id }))}>
-                      <img src={`/assets/avatars/face_${c.id}.png`} alt="" draggable={false} />
+                      <img src={av(`/assets/avatars/face_${c.id}.png`)} alt="" draggable={false} />
                       <span>{c.name}</span>
                     </button>
                   ))}
@@ -208,33 +288,39 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
               )}
           </div>
           <div className="pem-row">
-            <label className="pem-label">이름</label>
-            <input className="pem-input" value={form.character_name}
-              onChange={e => setForm(f => ({ ...f, character_name: e.target.value }))} />
-          </div>
-          <div className="pem-row">
-            <label className="pem-label">역할</label>
-            <input className="pem-input" value={form.role}
-              onChange={e => setForm(f => ({ ...f, role: e.target.value }))} />
-          </div>
-          <div className="pem-row">
-            <label className="pem-label">선호 모델</label>
-            <input className="pem-input" value={form.preferred_model}
-              onChange={e => setForm(f => ({ ...f, preferred_model: e.target.value }))}
-              placeholder="예: qwen2.5:3b" />
-          </div>
-          <div className="pem-row">
-            <label className="pem-label">페르소나</label>
+            <label className="pem-label">
+              페르소나 <span className={`pem-hint ${form.persona.length > PROMPT_CUT ? 'over' : ''}`}>
+                {form.persona.length}/{PROMPT_CUT}자 — 넘는 부분은 프롬프트에 들어가지 않습니다
+              </span>
+            </label>
             <textarea className="pem-textarea" rows={3} value={form.persona}
               onChange={e => setForm(f => ({ ...f, persona: e.target.value }))}
               placeholder="에이전트의 성격, 말투, 특성을 설명하세요" />
           </div>
           <div className="pem-row">
-            <label className="pem-label">기본 프롬프트</label>
+            <label className="pem-label">
+              기본 지침 <span className={`pem-hint ${form.base_prompt.length > PROMPT_CUT ? 'over' : ''}`}>
+                {form.base_prompt.length}/{PROMPT_CUT}자
+              </span>
+            </label>
             <textarea className="pem-textarea" rows={5} value={form.base_prompt}
               onChange={e => setForm(f => ({ ...f, base_prompt: e.target.value }))}
-              placeholder="에이전트가 항상 따르는 시스템 지시사항" />
+              placeholder="에이전트가 항상 따르는 지시" />
           </div>
+          {/* 선호 모델 칸을 뺐다(12-09). 에이전트 한 명의 설정처럼 보였지만
+              디스패처는 부서 폴더에서 처음 값이 있는 에이전트의 것을 **부서 전체**
+              에 썼고, 클라우드 부서에서는 아예 쓰지 않았다. 모델은 「AI 모델」
+              창에서 부서별로 고른다. 옛 값이 남아 있으면 보여 주고 지울 수 있게 한다. */}
+          {!!form.preferred_model && (
+            <div className="pem-row">
+              <div className="pem-note">
+                옛 설정이 남아 있습니다: 이 부서가 로컬로 돌 때 <b>{form.preferred_model}</b> 을 씁니다
+                (에이전트 한 명이 아니라 부서 전체에 걸립니다). 모델은 머리의 「AI 모델」 에서 부서별로 고르세요.
+                {' '}<button type="button" className="pem-link"
+                  onClick={() => setForm(f => ({ ...f, preferred_model: '' }))}>이 설정 지우기</button>
+              </div>
+            </div>
+          )}
           {error && <div className="pem-error">{error}</div>}
         </div>
 
@@ -275,11 +361,14 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
    불렀다 — 이름은 장식이고 말은 부서로 갔다. 서버는 애초에 부서
    단위로만 지시를 받는다. 그래서 지시 입력칸을 **부서 카드 안**으로
    옮겼다. 할 수 없는 일을 할 수 있는 것처럼 보이지 않게. */
-export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptChat, onOpenProjects, onAgentsChanged }: Props) {
+export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpenProjects, onAgentsChanged }: Props) {
   const [feed, setFeed] = useState<FeedEvent[]>([]);
   const [dialogue, setDialogue] = useState<DialogueEntry[]>([]);
   const [stats, setStats] = useState<SystemStats | null>(null);
   const [editAgent, setEditAgent] = useState<AgentDetail | null>(null);
+  /** 서버에 닿지 않음. 이때 에이전트 목록이 비는 것을 "에이전트가 없다" 로
+   *  말하면 안 된다(12-09). */
+  const [offline, setOffline] = useState(false);
 
   /** 고른 부서. null 이면 전부. 카드 펼침과 피드 필터가 **같은 값**이다. */
   const [pickedDept, setPickedDept] = useState<string | null>(null);
@@ -303,7 +392,8 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
 
   useEffect(() => {
     const load = () => fetch('/api/events').then(r => r.json())
-      .then(d => setFeed((d.events ?? []).slice(-40).reverse())).catch(() => {});
+      .then(d => { setFeed((d.events ?? []).slice(-40).reverse()); setOffline(false); })
+      .catch(() => setOffline(true));
     load();
     const t = pollInterval(load, 4000);
     return () => clearInterval(t);
@@ -324,9 +414,11 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
     return () => clearInterval(t);
   }, []);
 
+  // 운영 피드는 최신이 **위**다(위의 .reverse()). 그러니 맨 위로 둔다 —
+  // 전에는 맨 아래로 내려, 열면 가장 오래된 줄이 보였다(12-09).
   useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [feed]);
+    if (logRef.current) logRef.current.scrollTop = 0;
+  }, [feed.length]);
 
   // 새 말이 오면 맨 아래(가장 최근)로. 대화는 위에서 아래로 읽는다.
   useEffect(() => {
@@ -368,9 +460,11 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
   const shownDialogue = pickedDept
     ? dialogue.filter(d => d.from_dept === pickedDept || d.to_dept === pickedDept)
     : dialogue;
+  const workFeed = feed.filter(e => !isSystemEvent(e));
+  const sysFeed = feed.filter(isSystemEvent);
   const shownFeed = pickedDept
-    ? feed.filter(e => deptOfSender(e.sender) === pickedDept || deptOfSender(e.target) === pickedDept)
-    : feed;
+    ? workFeed.filter(e => deptOfSender(e.sender) === pickedDept || deptOfSender(e.target) === pickedDept)
+    : workFeed;
 
   /** 부서를 고른다. 캔버스에서 눌렀을 때는 카드까지 끌어다 보여 준다. */
   const pickDept = (deptId: string, scroll = false) => {
@@ -408,8 +502,10 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
     : null;
 
   /* 한 줄 요약. 숫자를 늘어놓지 않고 **지금 상태**를 한국말로 말한다. */
-  const summary = agents.length === 0
-    ? '배포된 에이전트가 없습니다'
+  const summary = offline
+    ? '서버에 닿지 않습니다 (127.0.0.1:9000) — 조각보 서버가 켜져 있는지 봐 주세요'
+    : agents.length === 0
+    ? '에이전트가 없습니다 — 「＋ 에이전트」 로 만드세요'
     : activeCount === 0
       ? `${agents.length}명 모두 대기`
       : `${agents.length}명 중 ${activeCount}명 작업 중`;
@@ -459,8 +555,16 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
                   aria-expanded={showOffice}>
             사무실 {showOffice ? '접기' : '보기'}
           </button>
-          <button className="am-deploy-btn" onClick={onDeploy}>
-            ＋ 신규 배포
+          {/* 「신규 배포」 였다(12-09). 실제로는 아무것도 배포하지 않고 옛
+              「내 AI 팀」 편집 창을 열었다. 지금은 이름 그대로 에이전트를
+              새로 만든다 — 고른 부서가 있으면 그 부서로. */}
+          <button className="am-deploy-btn"
+                  onClick={() => {
+                    const d = pickedDept && pickedDept !== 'orchestration_dept' ? pickedDept : 'research_dept';
+                    setEditAgent({ agent_id: '', character_name: '', role: DEFAULT_ROLE[d], department: d,
+                                   status: 'Idle', persona: '', base_prompt: '', preferred_model: '' });
+                  }}>
+            ＋ 에이전트
           </button>
         </div>
       </section>
@@ -614,7 +718,8 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
                             title="에이전트 제거"
                             onClick={async e => {
                               e.stopPropagation();
-                              if (!confirm(`${a.character_name} 님을 팀에서 뺄까요?`)) return;
+                              if (!confirm(`${a.character_name} 님을 팀에서 뺄까요?\n\n`
+                                + '휴지통으로 옮깁니다. 프로젝트 탭 맨 아래 휴지통에서 되살릴 수 있습니다.')) return;
                               // **응답을 본다.** 전에는 결과를 버리고 무조건 행을
                               // 숨겼다 — 500 이 와도 지워진 것처럼 보였다. 실패를
                               // 성공처럼 보이게 하는 것이 제일 나쁘다.
@@ -642,7 +747,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
                     }
                     {deptId !== 'orchestration_dept' && (
                       <button className="am-team-add"
-                        onClick={() => setEditAgent({ agent_id: '', character_name: '', role: 'Agent', department: deptId,
+                        onClick={() => setEditAgent({ agent_id: '', character_name: '', role: DEFAULT_ROLE[deptId] ?? 'Content Writer', department: deptId,
                                                       status: 'Idle', persona: '', base_prompt: '', preferred_model: '' })}>
                         <Icon name="plus" size={14} /> 에이전트 추가
                       </button>
@@ -690,7 +795,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
             <button role="tab" aria-selected={panel === 'feed'}
                     className={`ov-panel-tab ${panel === 'feed' ? 'active' : ''}`}
                     onClick={() => setPanel('feed')}>
-              ◉ 운영 피드
+              운영 피드
             </button>
           </div>
           <button className="am-talk-go" onClick={() => onOpenProjects?.()}>
@@ -739,11 +844,21 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
 
         {panel === 'feed' && (
           <div className="am-talk-body am-log-body" ref={logRef}>
+            {!pickedDept && sysFeed.length > 0 && (
+              <div className="am-log-row am-log-sys">
+                <span className="am-log-time">[{fmtTime(sysFeed[0].timestamp)}]</span>
+                <span className="am-log-msg">
+                  디스패처가 다시 뜸 — 최근 {sysFeed.length}번(마지막이 이 시각)
+                </span>
+              </div>
+            )}
             {shownFeed.length === 0 && (
               <div className="am-log-empty">
                 {pickedDept
                   ? `${deptName(pickedDept)} 활동 기록이 아직 없습니다.`
-                  : '아직 움직인 사람이 없어요. 지시를 내리면 여기에 대화가 쌓입니다.'}
+                  : sysFeed.length > 0
+                    ? '최근 기록에는 디스패처 재시작뿐입니다 — 부서가 한 일이 없습니다.'
+                    : '아직 움직인 사람이 없어요. 지시를 내리면 여기에 대화가 쌓입니다.'}
               </div>
             )}
             {shownFeed.slice(0, 40).map(e => {
@@ -754,7 +869,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeploy, onDeptCh
                 return (
                   <div key={e.event_id} className="ov-msg-critical">
                     <div className="ov-msg-critical-header">
-                      <span style={{ color: C.danger, fontWeight: 700, fontSize: 11 }}>[중요_보고]</span>
+                      <span style={{ color: C.danger, fontWeight: 700, fontSize: 11 }}>확인 필요</span>
                       <span style={{ color: C.muted3, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}>[{fmtTime(e.timestamp)}]</span>
                     </div>
                     <div style={{ fontSize: 13, color: C.text2, lineHeight: 1.5 }}>

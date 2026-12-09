@@ -18,6 +18,7 @@ import { api, sb, type ModelChoice, type SbFile, type SbAgent, type SbMessage, t
 import Icon from './Icon';
 import { CHARACTERS, faceIndex } from './AgentFace';
 import '../styles/sarangbang.css';
+import { av } from '../assetUrl';
 
 export const NAME = '사랑방';      // 서버 sarangbang.NAME 과 같이 바꾼다
 
@@ -63,7 +64,7 @@ function Inline({ text }: { text: string }) {
 function Avatar({ a, size = 34 }: { a: (Pick<SbAgent, 'name' | 'color'> & { avatar?: number | null }) | undefined; size?: number }) {
   // 사무실과 같은 전통 캐릭터 얼굴. 바탕은 에이전트 색(테마 변수)
   return <span className={`sb-av face c${(a?.color ?? 0) % 6}`} style={{ width: size, height: size }} aria-hidden="true">
-    <img src={`/assets/avatars/face_${faceIndex(a?.name ?? '?', a?.avatar)}.png`} alt="" draggable={false} />
+    <img src={av(`/assets/avatars/face_${faceIndex(a?.name ?? '?', a?.avatar)}.png`)} alt="" draggable={false} />
   </span>;
 }
 
@@ -1093,7 +1094,7 @@ function AgentEditor({ agent, personas, notify, onCancel, onSaved }: {
             <button key={c.id} type="button" role="radio" aria-checked={avatar === c.id}
               className={`pem-char ${avatar === c.id ? 'on' : ''}`} title={`${c.name} — ${c.desc}`}
               onClick={() => setAvatar(c.id)}>
-              <img src={`/assets/avatars/face_${c.id}.png`} alt="" draggable={false} />
+              <img src={av(`/assets/avatars/face_${c.id}.png`)} alt="" draggable={false} />
               <span>{c.name}</span>
             </button>
           ))}

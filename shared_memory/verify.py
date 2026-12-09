@@ -121,7 +121,10 @@ def _arxiv(aid: str) -> dict:
     세 번째를 두 번째와 섞으면 안 된다(LOOKUP_RETRIES 주석 참고).
     """
     hit = _cache_load().get(aid)
-    if hit is not None:
+    # 위키에서 미리 채운(seeded) 항목은 제목만 있고 초록이 비어 있다. 사람은
+    # "이 논문이 정말 그 말을 하나" 를 제목만 보고 판단할 수 없으므로(12-09),
+    # 초록이 빈 항목은 arXiv 에서 한 번 다시 받는다. 받지 못하면 있던 것을 쓴다.
+    if hit is not None and not (hit.get("found") and not hit.get("summary")):
         return {**hit, "cached": True}
 
     url = f"{ARXIV_API}?id_list={aid}"
@@ -138,12 +141,19 @@ def _arxiv(aid: str) -> dict:
             if attempt < LOOKUP_RETRIES:
                 time.sleep(LOOKUP_WAIT * (attempt + 1))
     else:
+        if hit is not None:
+            return {**hit, "cached": True}
         # 조회 못 한 것이지 논문이 없는 것이 아니다.
         return {"found": None, "error": last}
     if not xml:
+        if hit is not None:
+            return {**hit, "cached": True}
         return {"found": None, "error": last or "빈 응답"}
 
     entry = re.search(r"<entry>(.*?)</entry>", xml, re.S)
+    if not entry and hit is not None:
+        # 이미 '있음' 으로 알던 논문을 응답 한 번으로 '없음' 으로 뒤집지 않는다.
+        return {**hit, "cached": True}
     if not entry:
         _cache_put(aid, {"found": False})
         return {"found": False}
@@ -153,6 +163,8 @@ def _arxiv(aid: str) -> dict:
         return " ".join(re.sub(r"<[^>]+>", "", m.group(1)).split()) if m else ""
 
     title = pick("title")
+    if hit is not None and (not title or title.strip().lower().startswith("error")):
+        return {**hit, "cached": True}
     if not title:
         _cache_put(aid, {"found": False})
         return {"found": False}
