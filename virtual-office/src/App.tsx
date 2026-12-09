@@ -52,6 +52,11 @@ import { api, track, AgentSummary, deptLabels, type ApprovalRow,
 import './styles/hermes.css';
 import Icon from './components/Icon';
 import { trashChanged } from './components/trashEvent';
+import { openKbAdd, KB_ADD_EVENT } from './kbAdd';
+import { DELEGATE_EVENT, type DelegateDetail } from './projectTemplates';
+import { HELP_EVENT, type HelpTopic } from './help';
+import HelpModal from './components/HelpModal';
+import FirstTour from './components/FirstTour';
 import { C } from './theme';
 import BrandMark from './components/BrandMark';
 import { getThemePref, setThemePref, type ThemePref } from './theme';
@@ -212,6 +217,20 @@ const QUICK_CHIPS = [
   { label: '지금 할 일 정리',
     prompt: '지금 내가 처리해야 할 것(결재·멈춘 프로젝트 포함)과 우선순위를 정리해줘.' },
 ];
+
+/* 처음 쓰는 사람의 칩(12-09). 가벼운 보보(Hermes 없음)이거나 위키가 비었을 때 위 칩 대신 보인다.
+   위 칩 셋은 보보의 도구(위키 목록·결재함 조회)와 차 있는 위키를 가정해서, 새 사용자에게는
+   아무 칩도 보이지 않았다. 여기 것은 도구 없이도 되는 것만 둔다. */
+const STARTER_CHIPS = [
+  { label: '조각보로 무엇을 할 수 있어?',
+    prompt: '조각보로 무엇을 할 수 있는지, 처음 써 보는 사람이 해 볼 만한 일 세 가지를 짧게 알려줘.' },
+  { label: '＋ 위키에 자료 넣기', action: 'kb-add' as const },
+  { label: '프로젝트 맡겨 보기', action: 'projects' as const },
+];
+
+/* 가벼운 보보가 못 하는 부탁(웹 읽기·위키에 넣기)인지. 모델 답이 아니라 사용자 말로 가린다 —
+   작은 모델은 "못 합니다" 를 매번 같은 말로 하지 않는다. */
+const KB_INTENT = /위키에\s*(넣|저장|추가|올려)|https?:\/\/|링크|웹\s*페이지|사이트.*(읽|요약)|(읽어|요약해).*(주소|url)/i;
 
 function nowStr() {
   return new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
@@ -449,10 +468,15 @@ function MainScreen() {
   const [showMemory,  setShowMemory]  = useState(false);
   const [showModel,   setShowModel]   = useState(false);
   const [showSetup,   setShowSetup]   = useState(false);   // 처음 설정(U14)
+  const [helpTopic,   setHelpTopic]   = useState<HelpTopic | null>(null);   // 도움말(S8)
+  const [showTour,    setShowTour]    = useState(false);   // 첫 실행 말풍선(S9)
   // 처음 연 PC 면 처음 설정을 띄운다. 끝냄(setup_done)은 runtime_config.json 에 남는다.
   useEffect(() => {
     void fetch('/api/setup').then(r => r.ok ? r.json() : null)
-      .then((d: { done?: boolean } | null) => { if (d && !d.done) setShowSetup(true); })
+      .then((d: { done?: boolean; tour_done?: boolean } | null) => {
+        if (d && !d.done) setShowSetup(true);
+        else if (d && !d.tour_done) setShowTour(true);   // 처음 설정을 마친 뒤 한 번
+      })
       .catch(() => { /* 서버가 아직이면 다음에 */ });
   }, []);
   /* 맡기기 한 건에만 쓸 모델. null 이면 부서·전체 설정을 따른다. */
@@ -563,6 +587,7 @@ function MainScreen() {
       if (overrideTask)           { setOverrideTask(null); return; }
       if (pickModel)              { setPickModel(false); return; }
       if (showModel)              { setShowModel(false); return; }
+      if (helpTopic)              { setHelpTopic(null); return; }
       if (showSetup)              { setShowSetup(false); return; }
       if (showMemory)             { setShowMemory(false); return; }
 
@@ -571,7 +596,7 @@ function MainScreen() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [showGridMenu, notifDetail, showNotifications, drawerTaskId, overrideTask,
-      showModel, showSetup, pickModel, showMemory, showManage]);
+      showModel, showSetup, helpTopic, pickModel, showMemory, showManage]);
   const gridMenuRef = useRef<HTMLDivElement>(null);
   /* 공통 두뇌. 예전에는 여기 하드코딩된 값이 전부라 새로고침하면 사라졌고
    * 추론에는 아무 영향도 없었다. 이제 서버(runtime_config.json)에서 읽고,
@@ -1089,6 +1114,10 @@ function MainScreen() {
      웹 채팅 경로에는 슬래시 처리가 없어서, 모델에게 맡기면 스킬을 안
      불러오고 빗나갔다(실측). 그래서 화면이 직접 만든다. */
   const [delegateMode, setDelegateMode] = useState(false);
+  // 템플릿이 정한 프로젝트 종류(「자료 불필요」). 맡기기 칸 옆에 칩으로 보이고, ×로 뺄 수 있다.
+  // 맡기기 모드를 끄면 함께 없어진다 — 사용자가 직접 쓴 일은 기본 규칙 그대로다.
+  const [delegateKind, setDelegateKind] = useState<'nodata' | null>(null);
+  useEffect(() => { if (!delegateMode) setDelegateKind(null); }, [delegateMode]);
 
   const attachFile = async (f: File) => {
     if (f.size > 25 * 1024 * 1024) {
@@ -1132,11 +1161,12 @@ function MainScreen() {
   const delegate = async () => {
     const idea = withAttachments(input).trim();
     if (!idea) return;
+    const kind = delegateKind;
     setInput('');
     setAttached([]);
     setDelegateMode(false);
     pushMsg({ role: 'user', sender: me(), text: `조각보에 맡기기\n\n${idea}` });
-    const r = await api.createProject(idea, jobModel?.c ?? null);
+    const r = await api.createProject(idea, jobModel?.c ?? null, kind);
     setJobModel(null);
     if (!r?.ok) {
       pushMsg({ role: 'assistant', sender: NOTICE_SENDER,
@@ -1155,6 +1185,37 @@ function MainScreen() {
       '→ 프로젝트 탭에서 진행을 보실 수 있습니다.',
     ].join('\n') });
   };
+
+  /* 위키 문서 수 — 비었으면 처음 쓰는 사람의 칩을 보인다. 메인으로 돌아올 때 다시 센다
+     (지식베이스 탭에서 자료를 넣고 돌아오는 경우). */
+  const [kbTotal, setKbTotal] = useState<number | null>(null);
+  useEffect(() => {
+    if (activeTab !== 'main') return;
+    void api.knowledgeTree().then(t => setKbTotal(t ? (t.available ? t.total : 0) : null));
+  }, [activeTab]);
+  useEffect(() => {
+    const go = () => setActiveTab('knowledge');
+    window.addEventListener(KB_ADD_EVENT, go);
+    return () => window.removeEventListener(KB_ADD_EVENT, go);
+  }, []);
+  useEffect(() => {
+    const go = (e: Event) => setHelpTopic(((e as CustomEvent).detail as HelpTopic) || 'start');
+    window.addEventListener(HELP_EVENT, go);
+    return () => window.removeEventListener(HELP_EVENT, go);
+  }, []);
+  /* 프로젝트 템플릿(프로젝트 탭 빈 화면) → 메인 채팅을 맡기기 모드로 열고 지시 칸을 채운다. */
+  useEffect(() => {
+    const go = (e: Event) => {
+      const d = (e as CustomEvent<DelegateDetail>).detail;
+      setActiveTab('main');
+      setDelegateMode(true);
+      setDelegateKind(d?.kind ?? null);
+      setInput(d?.text ?? '');
+      setTimeout(() => textareaRef.current?.focus(), 100);
+    };
+    window.addEventListener(DELEGATE_EVENT, go);
+    return () => window.removeEventListener(DELEGATE_EVENT, go);
+  }, []);
 
   const handleChip = (chip: typeof QUICK_CHIPS[0]) => {
     send(chip.prompt, 'assistant');
@@ -1251,6 +1312,10 @@ function MainScreen() {
 
         {/* ── 알림 벨 ── */}
         {/* 테마 — 어둡게 → 밝게 → 기기 설정 따라. 누르면 다음 것으로 바꾸고 새로고침한다. */}
+        <button className="hs-theme-btn" data-tour="help" onClick={() => setHelpTopic('start')}
+          title="도움말 — 처음 1시간, 무료 클라우드 키, 위키에 자료 넣기" aria-label="도움말">
+          <Icon name="info" size={17} />
+        </button>
         {!isMobile && <button className="hs-theme-btn" onClick={() => setThemePref(NEXT_THEME[themePref])}
           title={`화면: ${THEME_LABEL[themePref]} — 누르면 ${THEME_LABEL[NEXT_THEME[themePref]]}`}
           aria-label={`화면 테마 바꾸기 (지금 ${THEME_LABEL[themePref]})`}>
@@ -1340,6 +1405,11 @@ function MainScreen() {
                     action: () => setShowSetup(true),
                   },
                   {
+                    icon: 'info' as const, label: '도움말', active: false,
+                    bg: 'rgba(var(--primary-rgb),0.12)', color: C.primary,
+                    action: () => setHelpTopic('start'),
+                  },
+                  {
                     icon: 'plus' as const, label: '새 대화', active: false,
                     bg: 'rgba(143,211,174,0.15)', color: C.okText,
                     // 전에는 localStorage 한 칸을 비울 뿐이라 '새 대화' 가 무엇인지
@@ -1424,7 +1494,7 @@ function MainScreen() {
            ['knowledge', 'book', '지식베이스'],
            /* 사용자와 AI 에이전트들의 대화방(2026-12-07, 셋톡 1차판을 대화방으로 바꿈) */
            ['sarangbang', 'network', '사랑방']] as const).map(([id, ico, name]) => (
-          <button key={id} role="tab" aria-selected={activeTab === id}
+          <button key={id} role="tab" data-tour={`tab-${id}`} aria-selected={activeTab === id}
                   className={`hs-tab ${activeTab === id ? 'active' : ''}`}
                   onClick={() => setActiveTab(id)}>
             <span className="hs-tab-ico" aria-hidden="true"><Icon name={ico} size={16} /></span>
@@ -1971,7 +2041,7 @@ function MainScreen() {
                 </div>
               )}
               <StatusCard brief={brief} open={messages.length === 0} onRefresh={() => void refreshBrief()} />
-              {messages.map(m => (
+              {messages.map((m, i) => (
                 <div key={m.id} className={`hs-msg ${m.role}`}>
                   <div className="hs-msg-avatar">
                     {/* 보보는 디스코드 봇의 실제 아바타를 쓴다 — 같은 인격이
@@ -1986,6 +2056,15 @@ function MainScreen() {
                   <div className="hs-msg-body">
                     <div className="hs-msg-sender">{[m.sender, whenStr(m)].filter(Boolean).join(' · ')}</div>
                     <ChatBody text={m.text} role={m.role} />
+                    {/* 가벼운 보보가 못 하는 부탁이었으면 할 수 있는 곳으로 가는 길을 붙인다. */}
+                    {assistantLite.lite && m.role === 'assistant' && m.sender !== NOTICE_SENDER
+                      && m.text !== '생각하는 중…'
+                      && (KB_INTENT.test(messages[i - 1]?.role === 'user' ? messages[i - 1].text : '') || m.text.includes('자료 넣기')) && (
+                      <div className="hs-msg-acts">
+                        <button className="hs-chip" onClick={openKbAdd}>＋ 위키에 자료 넣기</button>
+                        <button className="hs-chip" onClick={() => setActiveTab('projects')}>프로젝트로 맡기기</button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -2003,8 +2082,15 @@ function MainScreen() {
           {/* Quick chips — 셋 다 보보의 도구(위키 목록·결재함 조회)가 있어야 한다.
               가벼운 보보(Hermes 없음)에서는 답을 지어내게 되므로 숨긴다. */}
           <div className="hs-chips">
-            {!assistantLite.lite && QUICK_CHIPS.map(c => (
+            {!assistantLite.lite && kbTotal !== 0 ? QUICK_CHIPS.map(c => (
               <button key={c.label} className="hs-chip" onClick={() => handleChip(c)} disabled={running}>
+                {c.label}
+              </button>
+            )) : STARTER_CHIPS.map(c => (
+              <button key={c.label} className="hs-chip" disabled={running && !c.action}
+                      onClick={() => c.action === 'kb-add' ? openKbAdd()
+                                   : c.action === 'projects' ? setActiveTab('projects')
+                                   : send(c.prompt!, 'assistant')}>
                 {c.label}
               </button>
             ))}
@@ -2035,7 +2121,7 @@ function MainScreen() {
           {/* Chat input — 쓰는 만큼 늘고, 도구는 `+` 하나로 모았다. */}
           <div className="hs-composer">
             <textarea
-              ref={textareaRef}
+              ref={textareaRef} data-tour="chat"
               className="hs-composer-text"
               rows={1}
               placeholder={delegateMode
@@ -2133,6 +2219,12 @@ function MainScreen() {
                   <button aria-label="맡기기 모드 끄기" onClick={() => setDelegateMode(false)}><Icon name="close" size={14} /></button>
                 </span>
               )}
+              {delegateMode && delegateKind === 'nodata' && (
+                <span className="hs-mode-chip" title="위키를 조회하지 않고, 근거 자료 규칙 없이 요청한 형식대로 씁니다. 자료가 필요한 일이면 빼세요.">
+                  자료 불필요
+                  <button aria-label="자료 불필요 빼기" onClick={() => setDelegateKind(null)}><Icon name="close" size={14} /></button>
+                </span>
+              )}
               {!delegateMode && boboLabel && (
                 <button className="hs-model-btn" title="보보와 대화할 모델 바꾸기 (사랑방 에이전트와는 따로입니다)"
                         aria-label={`보보 모델: ${boboLabel}. 바꾸기`} onClick={() => setBoboPick(true)}>
@@ -2189,8 +2281,15 @@ function MainScreen() {
         <MemoryModal onClose={() => setShowMemory(false)} />
       )}
       {showSetup && (
-        <SetupModal onClose={() => setShowSetup(false)} onOpenModels={() => setShowModel(true)} />
+        <SetupModal onClose={() => setShowSetup(false)} onOpenModels={() => setShowModel(true)}
+                    onFinished={() => setShowTour(true)} />
       )}
+      {helpTopic && (
+        <HelpModal topic={helpTopic} onClose={() => setHelpTopic(null)}
+                   onOpenSetup={() => setShowSetup(true)}
+                   onTour={() => { setActiveTab('main'); setShowTour(true); }} />
+      )}
+      {showTour && !showSetup && <FirstTour onDone={() => setShowTour(false)} />}
       {showModel && (
         <ModelModal
           onClose={() => { setShowModel(false); void loadBobo(); }}

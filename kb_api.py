@@ -5,7 +5,7 @@ MCP 서버·보보·스튜디오가 모두 이 함수들을 부른다. 저장소
 
 규격: knowledge-base/concepts/jogakbo-mcp-server-spec-draft.md §2 (v1 확정)
 
-    search_nodes(query, limit=5, scope="all", hops=1)
+    search_nodes(query, limit=5, scope="all", hops=1, kind="")
     read_node(path, range="", max_chars=8000)
     neighbors(slug, edge_types=None, hops=1, limit=20, max_degree=60)
     resolve_citation(path, quote)
@@ -30,6 +30,21 @@ if str(_HERE / "shared_memory") not in sys.path:
 from checks import norm  # noqa: E402
 
 UNKNOWN = "미확인"
+# 자료 종류(source_kind). 위키 그래프가 references/ 노드에만 nodes[slug].kind 로 적는다
+# (knowledge-base/scripts/source_kind.py 가 판정, 이름표 KIND_LABEL 과 같은 순서).
+KINDS = ("paper", "book", "news", "blog", "community", "media", "docs", "code", "unknown")
+KIND_LABEL = {"paper": "논문", "book": "책", "news": "기사", "blog": "블로그",
+              "community": "커뮤니티", "media": "영상·SNS", "docs": "공식 문서",
+              "code": "코드·모델", "unknown": "종류 미정"}
+
+
+def _kinds(kind: str) -> tuple[set[str], str]:
+    """'paper,docs' → ({'paper','docs'}, ''). 모르는 값이면 (빈 집합, 그 값)."""
+    want = {k.strip().lower() for k in (kind or "").split(",") if k.strip()}
+    bad = sorted(want - set(KINDS))
+    return (set(), bad[0]) if bad else (want, "")
+
+
 SCOPES = {"all": None, "concepts": ("concepts",), "comparisons": ("comparisons",),
           "entities": ("entities",), "references": ("references",)}
 # 사람이 건 링크가 기계가 만든 연결보다 믿을 만하다. 이웃을 자를 때 이 순서로 남긴다.
@@ -108,7 +123,8 @@ def _locate(lines: list[str], text: str) -> str:
 
 
 # ── 1. search_nodes ────────────────────────────────────────────────────
-def search_nodes(query: str, limit: int = 5, scope: str = "all", hops: int = 1) -> dict:
+def search_nodes(query: str, limit: int = 5, scope: str = "all", hops: int = 1,
+                 kind: str = "") -> dict:
     t0 = time.perf_counter()
     query = (query or "").strip()
     if not 1 <= len(query) <= 500:
@@ -120,13 +136,23 @@ def search_nodes(query: str, limit: int = 5, scope: str = "all", hops: int = 1) 
     if hops not in (0, 1):
         return _err(t0, "invalid_argument", "hops 는 0 또는 1 입니다",
                     "2홉부터는 그래프의 절반 가까이가 딸려 와 근거가 되지 않습니다. neighbors 를 쓰세요")
+    kinds, bad = _kinds(kind)
+    if bad:
+        return _err(t0, "invalid_argument", f"kind 는 {', '.join(KINDS)} 중에서 쉼표로 고릅니다: {bad}")
     dirs = SCOPES[scope]
-    # 범위를 걸면 잘려 나갈 몫까지 넉넉히 받아 둔다
-    docs = kb.retrieve(query, hops=hops, limit=int(limit) * (4 if dirs else 1), include_body=False)
+    nodes = kb.load_graph().get("nodes") or {}
+    # 범위·종류를 걸면 잘려 나갈 몫까지 넉넉히 받아 둔다. 종류는 드문 것(블로그 9건/1,269)이
+    # 있어서 더 넉넉히 받는다.
+    pool = int(limit) * (12 if kinds else 4 if dirs else 1)
+    docs = kb.retrieve(query, hops=hops, limit=pool, include_body=False)
     rev, hits = commit(), []
     for d in docs:
         path = d.get("path") or ""
         if dirs and not path.startswith(tuple(p + "/" for p in dirs)):
+            continue
+        nkind = (nodes.get(d.get("slug") or "") or {}).get("kind") or ""
+        # 종류를 걸면 종류가 없는 노드(개념·비교·인물 등)는 뺀다
+        if kinds and nkind not in kinds:
             continue
         why = d.get("why") or ""
         matched = "graph" if d.get("hop") else ("vector" if "임베딩" in why else "lexical")
@@ -137,7 +163,8 @@ def search_nodes(query: str, limit: int = 5, scope: str = "all", hops: int = 1) 
             excerpt = kb._relevant_slice(text, query, 400).replace("…(앞부분 생략)\n", "")[:400]  # noqa: SLF001
             loc = _locate(text.splitlines(), excerpt)
         hits.append({"slug": d["slug"], "path": path, "title": d.get("title") or d["slug"],
-                     "type": d.get("type") or "", "score": round(float(d.get("score") or 0), 4),
+                     "type": d.get("type") or "", "kind": nkind,
+                     "score": round(float(d.get("score") or 0), 4),
                      "matched": matched, "why": why, "excerpt": excerpt,
                      "source": _src(path, loc, rev) if path else _src(d["slug"], "", rev)})
         if len(hits) >= int(limit):

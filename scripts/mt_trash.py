@@ -102,10 +102,39 @@ def _line(i: dict) -> str:
             f"      지운 때 {_when(i.get('deleted_at'))} · 경로 {i.get('origin') or '?'}{tail}")
 
 
-def cmd_list() -> int:
+def _short(i: dict) -> str:
+    """한 줄 — `trs-…` 종류 「제목」 · 지운 때. 원격에서 지운 것만 표시."""
+    t = " ".join(str(i.get("title") or "").split())
+    t = t if len(t) <= 40 else t[:39] + "…"
+    remote = " · 원격" if str(i.get("origin") or "").startswith("원격") else ""
+    return f"- `{i['id']}` {i['kind_ko']} 「{t}」 · {_when(i.get('deleted_at'))}{remote}"
+
+
+LIST_N = 15
+
+
+def cmd_list(full: bool = False) -> int:
+    """기본은 최근 15건 한 줄씩 + 종류별 건수. --all 이면 전부(예전 모양).
+
+    2026-12-09: 227건이 31KB(458줄)로 나와 /휴지통 한 번에 보보가 4만 토큰을
+    다시 읽느라 53초를 썼다. 사장님이 보시는 것도 디스코드 메시지 열여섯 개였다.
+    """
     items = _items()
     if not items:
         print("휴지통이 비어 있습니다.")
+        return 0
+    if not full:
+        kinds: dict[str, int] = {}
+        for i in items:
+            kinds[i["kind_ko"]] = kinds.get(i["kind_ko"], 0) + 1
+        print(f"🗑 **휴지통 {len(items)}건** — " + " · ".join(f"{k} {v}" for k, v in kinds.items()))
+        print(f"**최근 {min(LIST_N, len(items))}건**")
+        for i in items[:LIST_N]:
+            print(_short(i))
+        if len(items) > LIST_N:
+            print(f"(나머지 {len(items) - LIST_N}건은 「휴지통 전부 보여줘」)")
+        print()
+        print("되살리기: 「`trs-…` 되살려줘」 · 영구 삭제: 지울 것을 말씀해 주시면 무엇이 지워지는지 먼저 보여 드립니다.")
         return 0
     print(f"휴지통 {len(items)}건 (최근 순)")
     for i in items:
@@ -222,7 +251,8 @@ def cmd_outbox() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="조각보 휴지통")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list", help="휴지통 목록")
+    sp_list = sub.add_parser("list", help="휴지통 목록 (기본 최근 15건)")
+    sp_list.add_argument("--all", action="store_true", help="전부 자세히")
     sub.add_parser("outbox", help="못 보낸 삭제 알림을 다시 보낸다")
     for name in ("restore", "purge"):
         sp = sub.add_parser(name)
@@ -234,7 +264,7 @@ def main() -> int:
     a = ap.parse_args()
     try:
         if a.cmd == "list":
-            return cmd_list()
+            return cmd_list(full=a.all)
         if a.cmd == "outbox":
             return cmd_outbox()
         if not a.ids and not a.all:

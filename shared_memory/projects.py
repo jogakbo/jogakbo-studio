@@ -272,7 +272,13 @@ def unreadable(text: str) -> str:
     return ""
 
 
-def create(idea: str, title: str = "", model_choice: dict | None = None) -> dict:
+# 프로젝트 종류. 없으면(None) 연구·위키 일의 규칙 그대로다. "nodata" 는 「자료 불필요」 —
+# 템플릿이 정할 때만 붙는다(bridge/project_runner.py NODATA 주석, 12-10 사장님 결정).
+KINDS = ("nodata",)
+
+
+def create(idea: str, title: str = "", model_choice: dict | None = None,
+           kind: str | None = None) -> dict:
     """아이디어 한 줄로 프로젝트를 연다. 아직 아무것도 시작하지 않는다."""
     row = {
         "id": "prj-" + uuid.uuid4().hex[:8],
@@ -289,6 +295,7 @@ def create(idea: str, title: str = "", model_choice: dict | None = None) -> dict
         "stall": {"seen": [], "repeat": 0, "no_improve": 0, "best": -1},
         "pause_reason": "",
         "model_choice": model_choice,   # {"provider","model"} · None = 위 단계를 따름
+        "kind": kind if kind in KINDS else None,
         "created_at": time.time(),
         "updated_at": time.time(),
     }

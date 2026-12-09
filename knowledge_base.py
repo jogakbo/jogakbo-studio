@@ -73,6 +73,13 @@ NODE_DIRS = ("concepts", "entities", "comparisons")
 # **검색에는 함께 넣는다** — 넣지 않으면 쌓아도 아무도 못 읽는다.
 EXPERIENCE_DIRS = ("raw/projects",)
 
+# 사람이 밖에서 넣은 글(「자료 넣기」·inject()). 같은 사유로 검색에 넣는다.
+# 2026-12-09 실측: 빈 위키에 글 하나를 넣고 retrieve·search 를 돌리니 질의 3개 모두
+# 0건이었다 — 화면 트리에는 「읽을 거리」로 보이는데 보보는 몰랐다. 위키 파이프라인이
+# 도는 곳(사장님 위키)에서는 graph.json 이 이미 이 폴더를 노드로 갖고 있으므로,
+# _experience_nodes() 는 그래프에 없는 것만 보탠다.
+INJECTED_DIRS = ("raw/articles",)
+
 # 크론이 매일 모으는 논문·문헌(collect_references.py · scholar_alerts.py).
 #
 # 여기 빠져 있었다. 뺀 사유는 코드 어디에도 없고, 바로 위 EXPERIENCE_DIRS
@@ -113,7 +120,7 @@ REFERENCE_DIRS = ("references", "glossary")
 FULLTEXT_DIRS = ("raw/papers",)
 
 # 검색·검색씨앗이 훑는 범위.
-SEARCH_DIRS = NODE_DIRS + REFERENCE_DIRS + EXPERIENCE_DIRS + FULLTEXT_DIRS
+SEARCH_DIRS = NODE_DIRS + REFERENCE_DIRS + EXPERIENCE_DIRS + INJECTED_DIRS + FULLTEXT_DIRS
 
 # 근거 자료의 '출처 종류'. 방법 절이 "위키 5건" 이라고만 적으면 그 5건 중
 # 무엇이 사람이 쓴 것이고 무엇이 **이전 AI 출력**인지 알 수 없다. 실측하면
@@ -389,9 +396,10 @@ def _experience_nodes() -> dict[str, dict]:
     다음 재생성 때 우리가 끼워 넣은 것이 사라진다. 여기서만 들고 있는다.
     """
     global _EXP_CACHE, _EXP_MTIME
-    dirs = [KB_PATH / d for d in EXPERIENCE_DIRS]
+    cats = EXPERIENCE_DIRS + INJECTED_DIRS
+    dirs = [KB_PATH / d for d in cats]
     mtime = 0.0
-    for d in dirs:
+    for d in dirs + [GRAPH_PATH]:          # 그래프가 바뀌면 '그래프에 없는 것' 도 바뀐다
         try:
             mtime = max(mtime, d.stat().st_mtime)
         except OSError:
@@ -399,11 +407,15 @@ def _experience_nodes() -> dict[str, dict]:
     if _EXP_CACHE is not None and _EXP_MTIME == mtime:
         return _EXP_CACHE
 
+    in_graph = set(load_graph().get("nodes") or {})
     out: dict[str, dict] = {}
-    for cat, d in zip(EXPERIENCE_DIRS, dirs):
+    for cat, d in zip(cats, dirs):
         if not d.is_dir():
             continue
+        injected = cat in INJECTED_DIRS
         for p in sorted(d.glob("*.md")):
+            if injected and p.stem in in_graph:
+                continue                   # 파이프라인이 이미 노드로 만든 글 — 그 메타가 더 낫다
             title = p.stem.replace("-", " ")
             try:
                 head = p.read_text(encoding="utf-8")[:400]
@@ -413,8 +425,11 @@ def _experience_nodes() -> dict[str, dict]:
                         break
             except OSError:
                 pass
-            out[p.stem] = {"title": title, "path": f"{cat}/{p.name}",
-                           "type": "experience", "tags": ["축적", "프로젝트"]}
+            title = title.strip('"')
+            out[p.stem] = ({"title": title, "path": f"{cat}/{p.name}",
+                            "type": "article", "tags": ["읽을거리"]} if injected else
+                           {"title": title, "path": f"{cat}/{p.name}",
+                            "type": "experience", "tags": ["축적", "프로젝트"]})
     _EXP_CACHE, _EXP_MTIME = out, mtime
     return out
 

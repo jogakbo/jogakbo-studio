@@ -36,9 +36,12 @@ import { useThread } from './askStore';
 import AssistantFace from './AssistantFace';
 import { MathBlock, MathInline, takeMathBlock } from './MathText';
 import Icon from './Icon';
+import KbAddModal from './KbAddModal';
+import { KB_ADD_EVENT, KB_ADD_FLAG } from '../kbAdd';
 import {
   api,
   kbTreeCached,
+  type KbExamples,
   type KbDoc,
   type KbFile,
   type KbFolder,
@@ -56,7 +59,7 @@ const AskHermes = lazy(() => import('./AskHermes'));
    달라야 한다. */
 const ORIGIN: Record<KbOrigin, { label: string; cls: string; hint: string }> = {
   node:       { label: '노드',   cls: 'node',  hint: '사람이 정리한 지식' },
-  reference:  { label: '논문',   cls: 'ref',   hint: 'arXiv 에서 모은 참조' },
+  reference:  { label: '자료',   cls: 'ref',   hint: '논문·책·기사 등 밖에서 모은 참조' },
   experience: { label: '산출물', cls: 'exp',   hint: 'AI 가 만들어 결재를 통과한 것' },
   injected:   { label: '주입',   cls: 'inj',   hint: '밖에서 넣은 글' },
   unknown:    { label: '기타',   cls: 'unk',   hint: '분류되지 않음' },
@@ -421,9 +424,11 @@ interface SideProps {
   tree: KbTree | null;
   cur: string;
   onPick: (f: KbFile) => void;
+  /** 자료 넣기 창 열기. 위키 폴더가 없으면 넘기지 않는다 */
+  onAdd?: () => void;
 }
 
-function KbSidebar({ tree, cur, onPick }: SideProps) {
+function KbSidebar({ tree, cur, onPick, onAdd }: SideProps) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
 
@@ -471,6 +476,17 @@ function KbSidebar({ tree, cur, onPick }: SideProps) {
 
   const shown = folders.reduce((a, f) => a + f.files.length, 0);
 
+  const fileRow = (x: KbFile) => (
+    <button key={x.path}
+            className={`kb-file ${cur === x.path ? 'on' : ''}`}
+            onClick={() => onPick(x)}
+            title={`${x.path}\n${size(x.size)} · 로컬 수정 ${when(x.mtime)}`}>
+      <span className={`kb-dot ${ORIGIN[x.origin]?.cls ?? 'unk'}`} aria-hidden="true" />
+      <span className="kb-file-t">{x.title}</span>
+      <span className="kb-file-d">{when(x.mtime)}</span>
+    </button>
+  );
+
   const runDeep = useCallback(async () => {
     const term = q.trim();
     if (!term) { setDeep(null); return; }
@@ -509,6 +525,13 @@ function KbSidebar({ tree, cur, onPick }: SideProps) {
           {tree ? `${shown} / ${tree.total}건` : '…'}
         </span>
       </div>
+      {onAdd && (
+        <div className="kb-add-row">
+          <button className="kb-add-btn" onClick={onAdd} title="파일·웹 주소·글을 위키에 넣습니다">
+            <Icon name="plus" size={13} /> 자료 넣기
+          </button>
+        </div>
+      )}
       {deep && (
         <div className="kb-deep-note">
           본문에 <b>{deep.q}</b> → {deep.hits.length}건
@@ -537,18 +560,30 @@ function KbSidebar({ tree, cur, onPick }: SideProps) {
                 <span className="kb-folder-name">{f.label}</span>
                 <span className="kb-folder-n">{f.files.length}</span>
               </button>
-              {isOpen && (
-                <div className="kb-files">
-                  {f.files.map(x => (
-                    <button key={x.path}
-                            className={`kb-file ${cur === x.path ? 'on' : ''}`}
-                            onClick={() => onPick(x)}
-                            title={`${x.path}\n${size(x.size)} · 로컬 수정 ${when(x.mtime)}`}>
-                      <span className={`kb-dot ${ORIGIN[x.origin]?.cls ?? 'unk'}`} aria-hidden="true" />
-                      <span className="kb-file-t">{x.title}</span>
-                      <span className="kb-file-d">{when(x.mtime)}</span>
-                    </button>
-                  ))}
+              {isOpen && !f.kinds?.length && (
+                <div className="kb-files">{f.files.map(fileRow)}</div>
+              )}
+              {/* 자료(references)는 종류별 하위 칸. 검색으로 걸러진 뒤 남은 건수로 센다. */}
+              {isOpen && !!f.kinds?.length && (
+                <div className="kb-subs">
+                  {f.kinds.map(k => {
+                    const xs = f.files.filter(x => (x.skind ?? 'unknown') === k.kind);
+                    if (!xs.length) return null;
+                    const key = `${f.path}#${k.kind}`;
+                    const subOpen = needle || deep ? true : (open[key] ?? false);
+                    return (
+                      <section key={key} className="kb-sub">
+                        <button className={`kb-folder-head kb-sub-head ${subOpen ? 'open' : ''}`}
+                                onClick={() => setOpen(o => ({ ...o, [key]: !subOpen }))}
+                                title={`${f.label} · ${k.label}`}>
+                          <span className="kb-caret" aria-hidden="true">{subOpen ? '▾' : '▸'}</span>
+                          <span className="kb-folder-name">{k.label}</span>
+                          <span className="kb-folder-n">{xs.length}</span>
+                        </button>
+                        {subOpen && <div className="kb-files">{xs.map(fileRow)}</div>}
+                      </section>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -582,9 +617,14 @@ interface ViewProps {
   onWide: () => void;
   /** 위키에 문서가 하나도 없음(처음 설치) / 위키 폴더를 못 찾음 */
   empty?: 'none' | 'missing' | '';
+  onAdd?: () => void;
+  /** 예제 자료(docs/examples) 상태와 넣기·지우기 */
+  examples?: KbExamples | null;
+  onExamples?: (action: 'add' | 'remove') => void;
 }
 
-function KbViewer({ file, doc, busy, onNavPath, resolveSlug, wide, onWide, empty = '' }: ViewProps) {
+function KbViewer({ file, doc, busy, onNavPath, resolveSlug, wide, onWide, empty = '',
+                    onAdd, examples, onExamples }: ViewProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
 
   // 문서를 바꾸면 맨 위로. 안 올리면 긴 논문을 읽던 자리에 새 문서의
@@ -604,6 +644,21 @@ function KbViewer({ file, doc, busy, onNavPath, resolveSlug, wide, onWide, empty
                   ? '위키 폴더를 찾지 못했습니다. 위키 없이도 보보·사랑방·프로젝트는 돌지만, 근거를 위키에서 찾지는 못합니다.'
                   : '아직 위키에 문서가 없습니다. 위키는 보보와 부서가 답할 때 근거로 찾아 쓰는 내 자료입니다.'}
               </p>
+              {empty === 'none' && (
+                <div className="kb-first-acts">
+                  {onAdd && <button className="hm-save-btn" onClick={onAdd}><Icon name="plus" size={13} /> 자료 넣기</button>}
+                  {onExamples && !!examples?.total && (
+                    <button className="hm-save-btn su-ghost" onClick={() => onExamples('add')}>예제 자료 넣기</button>
+                  )}
+                </div>
+              )}
+              {empty === 'none' && (
+                <p className="kb-first-sub">
+                  가진 PDF·문서·웹 페이지를 넣으면 보보가 답할 때 근거로 씁니다. 예제 자료는 조각보 쓰는 법을 담은 짧은 문서
+                  {examples?.total ? ` ${examples.total}편` : ''}이고, 나중에 한 번에 지울 수 있습니다.
+                </p>
+              )}
+              <p className="kb-first-sub">위키는 이렇게도 쌓입니다.</p>
               <ol>
                 <li><b>사랑방</b>에서 나눈 대화를 정리한 뒤 <b>위키로 보내기</b>를 누르면, 결재를 거쳐 문서로 쌓입니다.</li>
                 <li><b>프로젝트</b> 산출물은 검토와 결재를 통과하면 위키의 산출물 폴더로 들어갑니다.</li>
@@ -612,11 +667,19 @@ function KbViewer({ file, doc, busy, onNavPath, resolveSlug, wide, onWide, empty
               </ol>
             </div>
           ) : (
+            <>
+            {!!examples?.added && onExamples && (
+              <div className="kb-ex-note">
+                예제 자료 {examples.added}편이 <b>읽을 거리</b>에 들어 있습니다.
+                <button className="kb-deep-btn" onClick={() => onExamples('remove')}>예제 지우기</button>
+              </div>
+            )}
             <p>
               왼쪽에서 문서를 고르세요. 보보와 부서가 근거로 쓰는 것이
-              그대로 여기 있습니다 — 사람이 정리한 개념 노드, arXiv 에서
-              모은 논문, 부서가 만들어 결재를 통과한 산출물.
+              그대로 여기 있습니다 — 사람이 정리한 개념 노드, 밖에서 모은
+              자료(논문·책·기사·블로그 등, 종류별), 부서가 만들어 결재를 통과한 산출물.
             </p>
+            </>
           )}
           <div className="kb-legend">
             {(Object.keys(ORIGIN) as KbOrigin[]).slice(0, 3).map(k => (
@@ -781,6 +844,18 @@ export default function KnowledgeTab() {
 
   useEffect(() => { void api.knowledgeTree().then(setTree); }, []);
 
+  /* 자료 넣기. 채팅의 '자료 넣기' 칩처럼 다른 화면에서 열 때는 탭이 아직 안 떠 있을 수
+     있다 — 그래서 이벤트만이 아니라 sessionStorage 표시도 본다(App 이 남긴다). */
+  const [adding, setAdding] = useState(false);
+  const [examples, setExamples] = useState<KbExamples | null>(null);
+  useEffect(() => { void api.knowledgeExamples().then(setExamples); }, []);
+  useEffect(() => {
+    const open = () => { sessionStorage.removeItem(KB_ADD_FLAG); setAdding(true); };
+    if (sessionStorage.getItem(KB_ADD_FLAG)) open();
+    window.addEventListener(KB_ADD_EVENT, open);
+    return () => window.removeEventListener(KB_ADD_EVENT, open);
+  }, []);
+
   /** 열어 둔 문서를 주소에 적는다.
    *
    *  `replaceState` 를 쓴다 — 탭 전환과 달리 문서를 넘길 때마다 히스토리에
@@ -894,6 +969,16 @@ export default function KnowledgeTab() {
     doc?.abs_path
     || (tree?.root ? `${tree.root}\\${f.path.split('/').join('\\')}` : f.path);
 
+  async function setExampleDocs(action: 'add' | 'remove') {
+    if (action === 'remove' && !window.confirm('예제 자료를 위키에서 지울까요? 이름이 example- 로 시작하는 예제 문서만 지웁니다.')) return;
+    const r = await api.knowledgeExamplesSet(action);
+    if (r) setExamples({ total: r.total, added: r.added });
+    const t = await api.knowledgeTree();
+    setTree(t);
+    if (action === 'add' && r?.files?.length) void openPath(r.files[0]);
+    if (action === 'remove' && file?.path.includes('/example-')) { setFile(null); setDoc(null); writeHash(''); }
+  }
+
   const askCtx: AskContext | null = !file ? null : {
     kind: 'knowledge',
     // 문서마다 대화 줄기가 따로다. A 를 묻다가 B 로 옮겨도 A 의 대화는
@@ -925,11 +1010,14 @@ export default function KnowledgeTab() {
        3분의 1로 줄어 논문을 읽을 수 없다. PC 에서는 아무 영향이 없다. */
     <div className={`kb-root ${file ? 'reading' : ''}`
                     + `${wide && file?.kind === 'pdf' ? ' wide' : ''}`}>
-      <KbSidebar tree={tree} cur={file?.path ?? ''} onPick={pick} />
+      <KbSidebar tree={tree} cur={file?.path ?? ''} onPick={pick}
+                 onAdd={tree?.available ? () => setAdding(true) : undefined} />
       <KbViewer file={file} doc={doc} busy={busy}
                 onNavPath={p => void openPath(p)}
                 resolveSlug={resolveSlug}
                 empty={!tree ? '' : !tree.available ? 'missing' : tree.total === 0 ? 'none' : ''}
+                onAdd={tree?.available ? () => setAdding(true) : undefined}
+                examples={examples} onExamples={a => void setExampleDocs(a)}
                 wide={wide} onWide={() => setWide(v => !v)} />
       <KbRail doc={file?.kind === 'pdf' ? null : doc} />
 
@@ -963,6 +1051,14 @@ export default function KnowledgeTab() {
           </span>
           {thread.unread && <span className="kb-ask-fab-dot" aria-hidden="true" />}
         </button>
+      )}
+
+      {adding && (
+        <KbAddModal onClose={() => { setAdding(false); void api.knowledgeTree().then(setTree); }}
+                    onAdded={p => {
+                      setAdding(false);
+                      void api.knowledgeTree().then(t => { setTree(t); void openPath(p); });
+                    }} />
       )}
 
       {asking && askCtx && (

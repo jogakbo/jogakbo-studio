@@ -121,6 +121,42 @@ CASES: list[tuple[str, tuple[str, ...], str]] = [
      "multi-hop: source → related"),
 ]
 
+# ── 종류 필터(12-10): kb_api.search_nodes(kind=...) ─────────────────────
+#
+# 위키 그래프가 references/ 노드에 자료 종류(kind)를 적는다. "블로그에서만",
+# "책에서만" 처럼 좁혔을 때 그 종류의 정답이 위로 오는지, 그리고 **다른 종류가
+# 섞이지 않는지**(순도)를 잰다. 위 30건과 섞지 않는다 — 전체 hit@3·MRR 은
+# 기준선과 같은 30건으로만 내고, 이 집단은 따로 찍고 따로 기준선에 둔다.
+# 위키에 kind 가 하나도 없으면(새 설치) 이 집단은 건너뛴다.
+# (질의, kind, 정답 slug, 비고)
+KIND_CASES: list[tuple[str, str, tuple[str, ...], str]] = [
+    ("MCP 와 CLI 비교", "blog", ("scale-mcp-vs-cli",), "블로그만"),
+    ("강화학습 교과서", "book", ("sutton-rl-book",), "책만 — 논문 1,000건에 묻히던 것"),
+    ("딥러닝 책", "book", ("goodfellow-dl-book",), "책만"),
+    ("Qwen 4 35b 사용 후기", "community", ("arca-qwen4-35b-vs-strata-basalt",), "커뮤니티만"),
+    ("휴머노이드 로봇 파운데이션 모델", "news", ("gr00t-nvidia-2024",), "기사만"),
+    ("오픈 웨이트와 폐쇄형 모델 가격 비교", "blog,community",
+     ("orcarouter-gemma4-26b-vs-gpt6-luna",), "두 종류"),
+]
+
+
+def run_kind(query: str, kind: str, gold: tuple[str, ...], limit: int = 8):
+    import kb_api
+    t0 = time.perf_counter()
+    r = kb_api.search_nodes(query, limit=limit, hops=1, kind=kind)
+    dt = time.perf_counter() - t0
+    hits = (r.get("data") or {}).get("hits") or [] if r.get("ok") else []
+    slugs = [h["slug"] for h in hits]
+    want = {k.strip() for k in kind.split(",")}
+    pure = all(h.get("kind") in want for h in hits)
+    rank = next((i for i, x in enumerate(slugs, 1) if x in gold), 0)
+    return rank, slugs, dt, pure
+
+
+def _has_kinds() -> bool:
+    import knowledge_base as kb
+    return any(v.get("kind") for v in (kb.load_graph().get("nodes") or {}).values())
+
 
 def run_one(query: str, gold: tuple[str, ...], limit: int = 8):
     import knowledge_base as kb
@@ -187,6 +223,22 @@ def main() -> int:
         print(f"  {name} {m:2d}건   hit@1 {sum(1 for r in rs if r == 1)/m*100:5.1f}%"
               f"   hit@3 {sum(1 for r in rs if 1 <= r <= 3)/m*100:5.1f}%"
               f"   MRR {sum((1.0/r) if r else 0.0 for r in rs)/m:.3f}")
+    # 종류 필터 집단 — 위 30건과 따로 잰다(전체 숫자에 섞지 않는다)
+    kind_rs: list[int] = []
+    impure: list[str] = []
+    if not a.only and _has_kinds():
+        for q, kind, gold, note in KIND_CASES:
+            r, slugs, _dt, pure = run_kind(q, kind, gold)
+            kind_rs.append(r)
+            if not pure:
+                impure.append(q)
+            if not r:
+                misses.append((f"[{kind}] {q}", gold, slugs[:3]))
+        m = len(kind_rs)
+        print(f"  종류 필터 {m:2d}건 hit@1 {sum(1 for r in kind_rs if r == 1)/m*100:5.1f}%"
+              f"   hit@3 {sum(1 for r in kind_rs if 1 <= r <= 3)/m*100:5.1f}%"
+              f"   MRR {sum((1.0/r) if r else 0.0 for r in kind_rs)/m:.3f}"
+              f"   순도 {m - len(impure)}/{m}")
     print("  " + "-" * 60)
     print(f"  전체   {n:2d}건   hit@1 {hit1*100:5.1f}%   hit@3 {hit3*100:5.1f}%"
           f"   MRR {mrr:.3f}   질의당 {sum(times)/n*1000:.0f} ms")
@@ -208,6 +260,14 @@ def main() -> int:
             "n": _m,
             "hit3": round(sum(1 for r in _rs if 1 <= r <= 3) / _m, 4),
             "mrr": round(sum((1.0 / r) if r else 0.0 for r in _rs) / _m, 4),
+        }
+    if kind_rs:
+        _m = len(kind_rs)
+        score["종류 필터"] = {
+            "n": _m,
+            "hit3": round(sum(1 for r in kind_rs if 1 <= r <= 3) / _m, 4),
+            "mrr": round(sum((1.0 / r) if r else 0.0 for r in kind_rs) / _m, 4),
+            "pure": _m - len(impure),
         }
 
     if a.baseline:
@@ -257,6 +317,19 @@ def main() -> int:
                 worse.append(f"{_nm} hit@3 {_b['hit3']*100:.1f}% → {_h3*100:.1f}%")
             if _mr < _b["mrr"] - 0.005:
                 worse.append(f"{_nm} MRR {_b['mrr']:.3f} → {_mr:.3f}")
+        _b = base.get("종류 필터")
+        if _b and kind_rs:
+            _m = len(kind_rs)
+            _h3 = sum(1 for r in kind_rs if 1 <= r <= 3) / _m
+            _mr = sum((1.0 / r) if r else 0.0 for r in kind_rs) / _m
+            print(f"          종류 필터 {_b['n']}건 hit@3 {_b['hit3']*100:.1f}% · MRR {_b['mrr']:.3f}")
+            if _h3 < _b["hit3"] - _TOL:
+                worse.append(f"종류 필터 hit@3 {_b['hit3']*100:.1f}% → {_h3*100:.1f}%")
+            if _mr < _b["mrr"] - 0.005:
+                worse.append(f"종류 필터 MRR {_b['mrr']:.3f} → {_mr:.3f}")
+        if impure:
+            # 종류를 걸었는데 다른 종류가 섞이면 필터가 고장 난 것이다 — 점수와 무관하게 실패
+            worse.append(f"종류 필터에 다른 종류가 섞임 {len(impure)}건")
         if worse:
             print("\n  🔴 나빠졌습니다: " + " · ".join(worse))
             print("  고친 것을 되돌리거나, 왜 이 손실이 받아들일 만한지 적으십시오.")

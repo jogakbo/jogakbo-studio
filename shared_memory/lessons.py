@@ -1,6 +1,6 @@
 """막힌 프로젝트에서 교훈을 건져 다음 계획에 먹인다.
 
-`experience.archive()` 는 `status == "done"` 일 때만 작동한다. 통과한 것만
+위키 축적(`experience.archive_deliverable`)은 done 이고 결재 승인된 것만 쌓는다. 통과한 것만
 위키에 쌓는다는 그 판단은 **산출물에 대해서는 옳다** — 반려된 초안까지 쌓으면
 검색 품질이 떨어져서 쌓지 않느니만 못하다.
 
@@ -10,7 +10,7 @@
 
 그래서 교훈은 산출물과 **다른 통로**로 쌓는다.
 
-  · 산출물 → 위키 raw/projects/ (통과한 것만) ─ experience.py
+  · 산출물 → 위키 raw/projects/ (통과·결재 승인된 것만) ─ experience.py
   · 교훈   → workspace_store "lessons" (막힌 것만) ─ 여기
 
 왜 위키가 아니라 workspace_store 인가. 교훈은 **검색되는 것이 목적이 아니라

@@ -49,13 +49,19 @@ def _q(fn, *a, **k) -> str:
 
 
 @mcp.tool()
-def search_nodes(query: str, limit: int = 5, scope: str = "all", hops: int = 1) -> str:
+def search_nodes(query: str, limit: int = 5, scope: str = "all", hops: int = 1,
+                 kind: str = "") -> str:
     """위키에서 질의에 맞는 노드를 찾는다. 한국어·영어 모두 된다.
 
     query: 1~500자. limit: 1~20. scope: all|concepts|comparisons|entities|references.
-    hops: 0(직접 맞는 것만) 또는 1(바로 연결된 노드까지). 각 hit 에 why(고른 이유), excerpt, source 가 있다.
+    hops: 0(직접 맞는 것만) 또는 1(바로 연결된 노드까지).
+    kind: 자료 종류로 좁히기, 쉼표로 여럿(예: "paper,docs"). paper(논문) book(책) news(기사)
+      blog(블로그) community(커뮤니티) media(영상·SNS) docs(공식 문서) code(코드·모델) unknown.
+      걸면 종류가 없는 노드(개념·비교·인물)는 빠진다. 비우면 거르지 않는다.
+    각 hit 에 kind(자료 종류, 개념 노드는 ""), why(고른 이유), excerpt, source 가 있다.
+    답할 때 출처 종류를 밝히고, 수치 근거는 paper·docs 를 먼저 쓴다.
     """
-    return _q(kb_api.search_nodes, query, limit=limit, scope=scope, hops=hops)
+    return _q(kb_api.search_nodes, query, limit=limit, scope=scope, hops=hops, kind=kind)
 
 
 @mcp.tool()

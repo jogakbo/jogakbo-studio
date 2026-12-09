@@ -569,7 +569,14 @@ def _approval_followup(row: dict) -> dict:
                 payload=f"파일 저장됨 — workspace/{written}")
         except Exception:  # noqa: BLE001
             pass
-        return {"queued": False, "wrote": f"workspace/{written}"}
+        # 프로젝트 산출물이면 승인된 이 순간 위키에 쌓는다(12-10 결정: 승인 뒤에만, 반려면 안 쌓음).
+        wiki: list[str] = []
+        try:
+            from shared_memory import experience
+            wiki = experience.on_file_approved(row)
+        except Exception as e:  # noqa: BLE001
+            print(f"[approval] 위키 축적 실패(무시): {e}", file=sys.stderr)
+        return {"queued": False, "wrote": f"workspace/{written}", **({"wiki": wiki} if wiki else {})}
 
     try:
         message_broker.publish_event(
@@ -890,6 +897,24 @@ def _kb_status_payload() -> dict:
         "total_nodes": len(nodes),
         "by_category": by,
     }
+
+
+# 도움말 서랍이 여는 문서(이름 → 저장소 상대 경로). 여기 없는 것은 내주지 않는다.
+HELP_DOCS = {
+    "start": "docs/HELP_START.md",
+    "freellmapi": "docs/FREELLMAPI.md",
+    "wiki": "docs/examples/02-wiki-how-to.md",
+    "hermes": "docs/HERMES.md",
+    "faq": "docs/HELP_FAQ.md",
+}
+
+
+def _kb_is_git() -> bool:
+    """위키 폴더가 git 저장소인가. 처음 내려받은 사람의 빈 위키는 아니다."""
+    try:
+        return knowledge_base is not None and (knowledge_base.KB_PATH / ".git").exists()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _kb_sync(message: str = "brain inject"):
@@ -1322,9 +1347,11 @@ KB_TREE_DIRS = [
     ("entities",     "인물·조직",   "사람·회사·모델 노드"),
     ("comparisons",  "비교",        "둘 이상을 견주어 정리한 노드"),
     ("raw/projects", "부서 산출물", "에이전트가 만들어 결재를 통과한 것"),
-    ("references",   "논문",        "arXiv 에서 모은 참조"),
+    # 12-10: 「논문」이 아니라 「자료」. 1,000건 넘게 논문이지만 블로그·커뮤니티·책·기사도
+    # 섞여 있다. 종류는 위키 그래프 노드의 kind 로 나눈다(_kb_tree_build 의 kinds).
+    ("references",   "자료",        "논문·책·기사·블로그 등 밖에서 모은 참조 — 종류별로 나뉜다"),
     ("raw/papers",   "논문 전문",   "PDF 에서 뽑은 본문과 그림"),
-    ("raw/articles", "읽을 거리",   "밖에서 주입한 글"),
+    ("raw/articles", "읽을 거리",   "공식 문서·매뉴얼 요약과 「자료 넣기」로 넣은 글"),
     ("raw",          "기타 메모",   "분류 전 메모"),
     ("glossary",     "용어",        "용어 정리"),
 ]
@@ -1410,10 +1437,11 @@ def _kb_tree_sig(root) -> tuple:
             sig.append((rel, (root / rel).stat().st_mtime_ns))
         except OSError:
             sig.append((rel, 0))
-    try:
-        sig.append(("raw/pdfs", (root / "raw/pdfs").stat().st_mtime_ns))
-    except OSError:
-        pass
+    for extra in ("raw/pdfs", "graph/graph.json"):   # 그래프가 바뀌면 자료 종류도 바뀐다
+        try:
+            sig.append((extra, (root / extra).stat().st_mtime_ns))
+        except OSError:
+            pass
     return tuple(sig)
 
 
@@ -1444,6 +1472,14 @@ def _kb_tree_build() -> dict:
     root = knowledge_base.KB_PATH
     folders: list[dict] = []
     seen: set[str] = set()          # 'raw' 가 하위 폴더 파일을 또 세지 않도록
+    # 자료 종류: 그래프 노드의 kind(references/ 에만 있다). 그래프가 없으면 종류 칸 없이 그린다.
+    try:
+        from kb_api import KINDS, KIND_LABEL
+        kind_of = {(v.get("path") or ""): v["kind"]
+                   for v in (knowledge_base.load_graph().get("nodes") or {}).values()
+                   if v.get("kind")}
+    except Exception:  # noqa: BLE001
+        KINDS, KIND_LABEL, kind_of = (), {}, {}
 
     for rel, label, hint in KB_TREE_DIRS:
         d = root / rel
@@ -1465,14 +1501,21 @@ def _kb_tree_build() -> dict:
                 "size": st.st_size, "mtime": int(st.st_mtime),
                 "origin": knowledge_base.origin_of(r),
             })
+            if rel == "references" and kind_of:
+                files[-1]["skind"] = kind_of.get(r) or "unknown"
         if not files:
             continue
-        folders.append({
+        folder = {
             "path": rel, "label": label, "hint": hint, "count": len(files),
             # 폴더의 시각 = 가장 최근 파일. "이 묶음이 언제 자랐나" 가 궁금한 것이다.
             "mtime": max(f["mtime"] for f in files),
             "files": files,
-        })
+        }
+        if rel == "references" and kind_of:
+            # 건수 있는 종류만, 정해진 순서로. 화면은 이 순서대로 하위 칸을 그린다.
+            have = {f["skind"] for f in files}
+            folder["kinds"] = [{"kind": k, "label": KIND_LABEL.get(k, k)} for k in KINDS if k in have]
+        folders.append(folder)
 
     # PDF 는 md 가 아니라 따로 묶는다. 뷰어는 브라우저 내장 PDF 뷰어로 넘긴다.
     pdf_dir = root / "raw/pdfs"
@@ -2481,6 +2524,20 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 _json_resp(self, 404, {"error": f"문서를 읽지 못했습니다: {e}"})
 
+        # ── GET /api/docs/help/<이름>  (도움말 서랍, 12-10 S8). 정해 둔 문서만 내준다 —
+        #    이름을 경로로 받으면 저장소의 아무 파일이나 읽힌다.
+        elif path.startswith("/api/docs/help/"):
+            name = path[len("/api/docs/help/"):]
+            rel = HELP_DOCS.get(name)
+            if not rel:
+                _json_resp(self, 404, {"error": "없는 도움말입니다", "names": sorted(HELP_DOCS)})
+                return
+            try:
+                _json_resp(self, 200, {"name": name, "path": rel,
+                                       "markdown": (ROOT / rel).read_text(encoding="utf-8")})
+            except OSError as e:
+                _json_resp(self, 404, {"error": f"문서를 읽지 못했습니다: {e}"})
+
         # 축적된 경험 — 검토를 통과한 프로젝트가 위키에 몇 건 쌓였는가.
         elif path == "/api/experience":
             try:
@@ -2841,6 +2898,11 @@ class Handler(BaseHTTPRequestHandler):
         # ── GET /api/router/status  (FreeLLMAPI 라우터)
         elif path == "/api/router/status":
             _json_resp(self, 200, _router_status())
+
+        # ── GET /api/knowledge/examples  (예제 자료를 넣었는가)
+        elif path == "/api/knowledge/examples":
+            import kb_add
+            _json_resp(self, 200, kb_add.examples_state())
 
         # ── GET /api/knowledge/tree  (지식베이스 탭 사이드바)
         elif path == "/api/knowledge/tree":
@@ -3406,7 +3468,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/setup":
             import setup_status
             body = self._read_body()
-            setup_status.save({k: body[k] for k in ("title", "done") if k in body})
+            setup_status.save({k: body[k] for k in ("title", "done", "tour_done") if k in body})
             _json_resp(self, 200, {"ok": True, "title": user_profile.title()})
 
         elif path == "/api/setup/pull":
@@ -3437,7 +3499,8 @@ class Handler(BaseHTTPRequestHandler):
             except providers.ProviderError as e:
                 _json_resp(self, 400, {"error": str(e)})
                 return
-            proj = projects.create(idea, str(body.get("title") or ""), model_choice=pick)
+            proj = projects.create(idea, str(body.get("title") or ""), model_choice=pick,
+                                   kind=body.get("kind") if body.get("kind") in projects.KINDS else None)
             _json_resp(self, 200, {"ok": True,
                                    "project": proj})
 
@@ -3959,9 +4022,58 @@ class Handler(BaseHTTPRequestHandler):
                 return
             out = {"ok": True, "injected": rel}
             # 기본값: 자동 동기화 ON (Connect AI 패턴). sync=false 로 끌 수 있음.
-            if body.get("sync", True):
+            # 위키가 git 저장소가 아니면(처음 내려받은 사람의 빈 위키) 하지 않는다 —
+            # 하면 실패하고 "푸시 확인 필요" 가 떠서, 무엇을 확인하라는지 모른다.
+            if body.get("sync", True) and _kb_is_git():
                 out["sync_steps"] = _kb_sync(f"inject: {rel}")
             out["status"] = _kb_status_payload()
+            _json_resp(self, 200, out)
+
+        # ── POST /api/knowledge/add  (자료 넣기: 파일·웹 주소·글 → raw/, 모델 없음)
+        elif path == "/api/knowledge/add":
+            if knowledge_base is None or not knowledge_base.available():
+                _json_resp(self, 409, {"ok": False, "error": "위키 폴더를 찾지 못했습니다"})
+                return
+            if int(self.headers.get("Content-Length", 0) or 0) > UPLOAD_MAX_BODY:
+                _json_resp(self, 413, {"ok": False, "error": "파일이 너무 큽니다 (25MB 까지)"})
+                return
+            body = self._read_body()
+            import base64
+            import kb_add
+            kind = body.get("kind")
+            try:
+                if kind == "file":
+                    try:
+                        raw = base64.b64decode(str(body.get("data") or "").split(",", 1)[-1], validate=True)
+                    except Exception:  # noqa: BLE001
+                        raise kb_add.AddError("파일을 읽지 못했습니다 (base64)") from None
+                    out = kb_add.add_file(body.get("name") or "", raw)
+                elif kind == "url":
+                    out = kb_add.add_url(body.get("url") or "", body.get("title") or "")
+                elif kind == "text":
+                    out = kb_add.add_text(body.get("title") or "", body.get("content") or "",
+                                          body.get("source_url") or "")
+                else:
+                    raise kb_add.AddError("kind 는 file·url·text 중 하나입니다")
+            except kb_add.AddError as e:
+                _json_resp(self, 400, {"ok": False, "error": str(e)})
+                return
+            except Exception as e:  # noqa: BLE001
+                _json_resp(self, 500, {"ok": False, "error": f"넣지 못했습니다: {str(e)[:200]}"})
+                return
+            if _kb_is_git():
+                out["sync_steps"] = _kb_sync(f"add: {out['path']}")
+            _json_resp(self, 200, out)
+
+        # ── POST /api/knowledge/examples  {action: add|remove}  (예제 자료)
+        elif path == "/api/knowledge/examples":
+            import kb_add
+            body = self._read_body()
+            try:
+                out = kb_add.remove_examples() if body.get("action") == "remove" else kb_add.add_examples()
+            except Exception as e:  # noqa: BLE001
+                _json_resp(self, 409, {"ok": False, "error": str(e)[:200]})
+                return
             _json_resp(self, 200, out)
 
         # ── POST /api/knowledge/sync  (⬆ 백업 = git add/commit/pull/push)

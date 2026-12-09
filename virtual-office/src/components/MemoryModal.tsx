@@ -51,7 +51,8 @@ export default function MemoryModal({ onClose }: Props) {
       setInjTitle(''); setInjBody('');
       if (r.status) setKb(r.status);
       const pushed = r.sync_steps?.some(s => s.cmd?.includes('push') && s.ok);
-      setSyncMsg(`주입 완료 → ${r.injected}${pushed ? ' · GitHub 동기화됨' : ' (로컬 저장, 푸시 확인 필요)'}`);
+      // 위키가 git 저장소가 아니면 서버가 동기화를 하지 않는다(sync_steps 없음). 그때는 저장만 알린다.
+      setSyncMsg(`주입 완료 → ${r.injected}${!r.sync_steps ? '' : pushed ? ' · GitHub 동기화됨' : ' (로컬 저장, 푸시 확인 필요)'}`);
     } else {
       setSyncMsg(`주입 실패: ${r?.error ?? '서버 응답 없음'}`);
     }
@@ -380,10 +381,10 @@ export default function MemoryModal({ onClose }: Props) {
                   <div className="mem-synth-desc">
                     {exp?.count
                       ? <>켜짐 · <strong>{exp.count}건</strong> 쌓임 (raw/projects).
-                          부서 1차·오케스트레이터 2차 검토를 <strong>모두 통과한</strong> 프로젝트만
-                          들어갑니다 — 반려된 초안까지 쌓으면 검색 품질이 떨어져
-                          쌓지 않느니만 못하기 때문입니다.</>
-                      : <>아직 없습니다. 프로젝트가 완료되면 그 산출물과 검토 지적이
+                          부서 1차·오케스트레이터 2차 검토를 <strong>모두 통과</strong>하고
+                          결재함에서 <strong>승인한</strong> 산출물만 들어갑니다 — 반려한 글까지 쌓으면
+                          다음 일의 근거로 딸려 나오기 때문입니다.</>
+                      : <>아직 없습니다. 프로젝트 결과를 결재함에서 승인하면 그 산출물과 검토 지적이
                           위키에 쌓여 다음 질문부터 검색됩니다.</>}
                     {' '}파인튜닝(장기 기억 탭)은 이렇게 모인 데이터가 수천 건이 된
                     뒤에 의미가 있습니다{kb?.total_nodes ? ` — 지금 ${kb.total_nodes}개로는 RAG 가 더 정확합니다.` : '.'}

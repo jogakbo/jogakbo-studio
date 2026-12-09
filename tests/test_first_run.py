@@ -61,6 +61,26 @@ class Setup(unittest.TestCase):
         setup_status.save({"title": ""})
         self.assertEqual(up.title(), up.DEFAULT)
 
+    def test_tour_done_is_saved_on_server(self):
+        # 12-10 S9: 첫 실행 말풍선을 봤는지는 서버 설정에 둔다(다른 브라우저에서 다시 뜨지 않게)
+        setup_status.save({"tour_done": True})
+        c = json.loads(setup_status.CONFIG.read_text(encoding="utf-8"))
+        self.assertTrue(c["tour_done"])
+        self.assertEqual(c["global_model"], "x")
+
+    def test_help_docs_exist_and_are_whitelisted(self):
+        # 12-10 S8: 도움말 서랍이 여는 문서는 server.HELP_DOCS 에 적힌 것뿐이고, 다 있어야 한다
+        import re
+        src = (ROOT / "server.py").read_text(encoding="utf-8")
+        block = re.search(r"HELP_DOCS = \{(.*?)\}", src, re.S).group(1)
+        rels = re.findall(r'"[a-z]+": "([^"]+)"', block)
+        self.assertGreaterEqual(len(rels), 5)
+        for rel in rels:
+            self.assertTrue((ROOT / rel).is_file(), rel)
+            self.assertTrue(rel.startswith("docs/") and rel.endswith(".md"), rel)
+        names = re.findall(r'id: \'([a-z]+)\'', (ROOT / "virtual-office/src/help.ts").read_text(encoding="utf-8"))
+        self.assertEqual(set(names), set(re.findall(r'"([a-z]+)": "docs/', block)))
+
     def test_pull_rejects_bad_names(self):
         self.assertFalse(setup_status.pull("qwen; rm -rf /")["ok"])
 

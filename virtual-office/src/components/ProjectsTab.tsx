@@ -26,6 +26,7 @@
  * 「선택」 으로 여럿을 고르거나 「전체 선택」 으로 보이는 것을 다 골라
  * 휴지통에 넣는다. 영구 삭제는 여기서 못 한다 — 보보(`/휴지통`)만 한다.
  */
+import { PROJECT_TEMPLATES, openDelegate } from '../projectTemplates';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { pollInterval } from '../poll';
 import { api, deptLabels, type ApprovalRow, type DialogueEntry, type ProjectRow,
@@ -283,8 +284,16 @@ export default function ProjectsTab({ focusId, onFocused, group = 'all', onGroup
         {!loaded && <div className="pj-empty">불러오는 중…</div>}
         {loaded && rows.length === 0 && (
           <div className="pj-empty">
-            아직 없습니다. 위의 <strong>새 지시사항</strong> 이나 디스코드
-            {' '}<code>/맡기기</code> 로 보보에게 맡기면 여기에 생깁니다.
+            아직 없습니다. 위의 <strong>새 지시사항</strong>으로 맡기면 여기에 생깁니다.
+            처음이면 아래에서 하나 골라 보세요. 지시 칸이 채워지고, 고쳐 쓴 뒤 보내면 됩니다.
+            <div className="pj-tpl-grid">
+              {PROJECT_TEMPLATES.map(t => (
+                <button key={t.id} className="pj-tpl" onClick={() => openDelegate(t)}>
+                  <b>{t.label}</b>
+                  <span>{t.hint}</span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
         {loaded && rows.length > 0 && shown.length === 0 && (

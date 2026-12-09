@@ -35,7 +35,7 @@ def _config() -> dict:
 
 
 def save(patch: dict) -> dict:
-    """호칭(title)과 끝냄(done)만 받는다."""
+    """호칭(title), 끝냄(done), 첫 실행 말풍선을 봤는가(tour_done)만 받는다."""
     cfg = _config()
     if "title" in patch:
         t = user_profile.clean(patch.get("title") or "")
@@ -45,6 +45,8 @@ def save(patch: dict) -> dict:
             cfg.pop("user_title", None)
     if "done" in patch:
         cfg["setup_done"] = bool(patch.get("done"))
+    if "tour_done" in patch:       # 브라우저가 아니라 서버에 둔다 — 다른 브라우저·폰에서 다시 뜨지 않게
+        cfg["tour_done"] = bool(patch.get("tour_done"))
     CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     return cfg
 
@@ -86,6 +88,7 @@ def status(hermes: bool = False, kb: dict | None = None) -> dict:
         pull = dict(_PULL)
     return {
         "done": bool(cfg.get("setup_done")),
+        "tour_done": bool(cfg.get("tour_done")),
         "title": user_profile.stored(), "default_title": user_profile.DEFAULT,
         "ollama": ol, "recommend": RECOMMEND, "recommend_size": RECOMMEND_SIZE,
         "pull": pull,

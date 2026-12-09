@@ -61,7 +61,7 @@ except Exception:  # noqa: BLE001
     def kb_origin_label(paths):  # type: ignore[misc]
         return ""
 from shared_memory import (archive, checks, disk_guard, evidence,  # noqa: E402
-                           experience, lessons, notify, projects, provenance, secrets_guard,
+                           lessons, notify, projects, provenance, secrets_guard,
                            user_profile, workspace_store)
 
 # 데이터 모듈의 것을 그대로 쓴다. 계획을 화면에서 고칠 수 있게 되면서
@@ -284,6 +284,82 @@ def _local_draft_model() -> tuple[str, str]:
     except Exception:  # noqa: BLE001
         pass
     return dispatcher.choose_backend("orchestration_dept")
+
+
+# ── 작은 로컬 모델과 「자료 불필요」 종류 (12-10, 사장님 결정) ─────────────────
+#
+# 처음 쓰는 사람의 템플릿을 qwen2.5:7b 하나로 돌려 보니 끝까지 간 것이 없었다
+# (research/onboarding-runtime-plan-20261209.md §6-1). 까닭은 둘이었다.
+#   ① 계획이 한 쪽짜리 일을 산출물 2~5개로 쪼갰다. 산출물마다 검토가 붙으니
+#      작은 모델은 반려 고리에 빠질 기회가 그만큼 늘어난다.
+#   ② 회의 안건처럼 자료가 필요 없는 일에도 연구용 규칙("자료가 없다고 첫머리에",
+#      "근거에 없는 시간·수치는 반려")이 붙어, 예상 시간 15분을 날조로 반려했다.
+#
+# ① 작은 로컬 모델 = **계획을 세운 호출이 로컬(ollama)이고 매개변수 SMALL_MODEL_B(기본 14)B 이하.**
+#    크기는 모델 이름의 `:7b` 꼴에서 읽고, 없으면(`qwen2.5-kb:latest`) Ollama `/api/show` 의
+#    parameter_size 를 본다. 그것도 모르면 작은 것으로 본다 — 로컬에서 모르는 모델을 크다고
+#    믿고 쪼개는 쪽이 더 비싸게 실패한다. 큰 모델·클라우드(라우터 등)는 지금처럼 쪼갠다.
+#    계획 호출이 라우터로 갔으면 초안도 대개 라우터로 가므로, 계획 호출 하나로 판정한다.
+# ② 「자료 불필요」(kind="nodata")는 **템플릿이 정할 때만** 붙는다. 사용자가 직접 맡긴 일은
+#    지금 규칙 그대로다(날조 방지를 약하게 하지 않는다). 이 종류에서도 지키는 것:
+#    없는 링크·논문 번호·위키 문서는 기계가 잡고, 실존 통계·인용·가격을 확인된 것처럼
+#    쓰면 검토가 반려한다. 빼는 것은 "요청이 시킨 값(예상 시간·예시 값)" 을 날조로 보는 것뿐.
+SMALL_MODEL_B = float(os.environ.get("MT_SMALL_MODEL_B", "14"))
+NODATA = "nodata"
+_SIZE_CACHE: dict[str, float | None] = {}
+
+
+def nodata(p: dict) -> bool:
+    return p.get("kind") == NODATA
+
+
+def model_size_b(model: str) -> float | None:
+    """매개변수 수(십억). 모르면 None."""
+    tag = (model or "").split(":", 1)[-1].lower()
+    m = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)b\b", tag) or re.search(
+        r"(?<![\d.])(\d+(?:\.\d+)?)b\b", (model or "").lower())
+    if m:
+        return float(m.group(1))
+    if model in _SIZE_CACHE:
+        return _SIZE_CACHE[model]
+    size = None
+    try:
+        import urllib.request as _ur
+        req = _ur.Request(f"{dispatcher.OLLAMA_BASE_URL}/api/show", method="POST",
+                          data=json.dumps({"model": model}).encode(),
+                          headers={"Content-Type": "application/json"})
+        with _ur.urlopen(req, timeout=5) as r:
+            ps = str((json.loads(r.read()).get("details") or {}).get("parameter_size") or "")
+        g = re.match(r"(\d+(?:\.\d+)?)\s*([BM])", ps.upper())
+        if g:
+            size = float(g.group(1)) / (1000 if g.group(2) == "M" else 1)
+    except Exception:  # noqa: BLE001
+        size = None
+    _SIZE_CACHE[model] = size
+    return size
+
+
+def small_local(call: dict | None) -> bool:
+    """방금 호출(last_call)이 작은 로컬 모델이었나."""
+    if not call or call.get("backend") != "ollama":
+        return False
+    size = model_size_b(str(call.get("actual") or call.get("model") or ""))
+    return size is None or size <= SMALL_MODEL_B
+
+
+def merge_deliverables(plan: dict, idea: str) -> dict:
+    """산출물 여럿을 하나로. 나눴던 단위는 소제목으로 남긴다."""
+    ds = plan.get("deliverables") or []
+    if len(ds) <= 1:
+        return plan
+    parts = "\n".join(f"- {d['title']}: {d['desc']}"[:200] for d in ds)
+    one = projects.sanitize_deliverable({
+        "id": "d1",
+        "title": str(plan.get("title") or idea)[:80],
+        "dept": ds[0]["dept"],
+        "desc": "한 문서로 쓴다. 아래는 소제목(또는 절)으로 넣는다.\n" + parts,
+    }, "d1")
+    return {**plan, "deliverables": [one], "merged_from": len(ds)}
 
 
 # 호출 온도. 명시하지 않으면 프로바이더 기본값이 되고, 그러면 **무엇이
@@ -556,7 +632,7 @@ def _pause(p: dict, reason: str) -> dict:
     """실패가 아니라 일시정지다. 지금까지의 산출물과 리뷰는 그대로 남는다."""
     projects.update(p["id"], {"status": "paused", "pause_reason": user_profile.say(reason)})
 
-    # 여기가 교훈이 생기는 순간이다. experience.archive() 는 done 일 때만
+    # 여기가 교훈이 생기는 순간이다. 위키 축적(experience)은 done 이고 결재 승인된 것만
     # 작동하므로, 막힌 프로젝트의 반려 사유는 그동안 전부 버려졌다 —
     # VLA 프로젝트가 52단계·반려 17회를 겪고 위키에 0건을 남긴 것이 그 결과다.
     # 되풀이된 지적만 골라 다음 계획 수립에 먹인다.
@@ -790,6 +866,8 @@ def _sources(p: dict, d: dict | None = None) -> str:
     스텝마다 다시 묻지는 않는다. 위키 조회는 LLM 호출이 아니라 할당량과는
     무관하지만, 같은 산출물 안에서 자료가 바뀌면 위 불변식이 깨진다.
     """
+    if nodata(p):       # 「자료 불필요」 — 조회하지 않는다(초안·검토 모두 같은 빈 자료를 본다)
+        return ""
     key = (d or {}).get("id") or ""
     if key:
         cached = (p.get("sources_by_d") or {}).get(key)
@@ -871,6 +949,11 @@ def _sources(p: dict, d: dict | None = None) -> str:
 
 def _grounding(p: dict, limit: int = 3500, d: dict | None = None) -> str:
     src = _sources(p, d)
+    if not src and nodata(p):
+        return ("\n\n[근거 자료]\n이 일은 자료 조회 없이 하는 일입니다(사용자가 고른 종류). "
+                "요청한 형식대로 일반 지식으로 쓰세요. 예상 시간·예시 값처럼 요청이 시킨 값은 적어도 됩니다. "
+                "자료가 없다는 말은 쓰지 마세요. 다만 실존 통계·논문·인용·가격 같은 바깥 사실을 "
+                "확인된 것처럼 쓰지 마세요.")
     if not src:
         return ("\n\n[근거 자료]\n조회된 자료가 없습니다. 이 주제의 자료가 없었다고 첫머리에 적고, "
                 "구체적 수치·이름·논문은 쓰지 마세요.")
@@ -922,6 +1005,12 @@ CITE_RULE = (
     "- 따옴표 인용은 자료에 **글자 그대로** 있는 문장만 하세요.\n"
     "- '출처' 목록은 쓰지 마세요. 통과하면 번호 풀이가 자동으로 붙습니다.\n"
     "번호가 실제 자료와 맞는지는 기계가 대조하고, 틀리면 검토 전에 돌려보냅니다.")
+
+NODATA_RULE = (
+    "이 산출물은 「자료 불필요」 종류입니다(사용자가 템플릿으로 고름). 근거 자료가 없는 것이 정상입니다. "
+    "'자료가 없다'고 밝히지 않았다는 이유로, 요청이 시킨 값(예상 시간·예시 입력·예시 값)이 근거 자료에 "
+    "없다는 이유로 반려하지 마세요. 요구한 형식·분량·항목을 지켰는지를 보세요.\n"
+    "다만 실존 통계·논문·인용·가격·조회수 같은 바깥 사실을 확인된 것처럼 쓴 곳이 있으면 반려하세요.\n\n")
 
 GROUNDING_RULE = (
     "제출물의 구체적 수치·색상 코드·시간·인용·조회수 같은 사실이 [근거 자료]에 없으면 "
@@ -1047,9 +1136,14 @@ def _do_plan(p: dict) -> dict:
     if not ds:
         return _pause(p, "계획에 유효한 산출물이 없습니다.")
     plan["deliverables"] = ds[:5]
+    # ① 작은 로컬 모델이면 하나로 묶는다(위 SMALL_MODEL_B 주석). _log 가 last_call 을 가져가기 전에 본다.
+    if small_local(p.get("last_call")) and len(plan["deliverables"]) > 1:
+        plan = merge_deliverables(plan, p["idea"])
+        _emit(pid, ORCHESTRATOR, f"작은 로컬 모델이라 산출물 {plan['merged_from']}개를 하나로 묶었습니다")
 
     steps = _log(p, "plan", ORCHESTRATOR, True,
-                 f"산출물 {len(plan['deliverables'])}개")
+                 f"산출물 {len(plan['deliverables'])}개"
+                 + (f" (작은 로컬 모델 — {plan['merged_from']}개를 묶음)" if plan.get("merged_from") else ""))
     projects.update(pid, {
         "plan": plan,
         "intent": str(plan.get("intent") or "")[:400],
@@ -1088,6 +1182,16 @@ def _do_plan(p: dict) -> dict:
 
 
 # ── 2단계: 초안 ─────────────────────────────────────────────────────────
+_NOTES_RULE = (
+    "\n\n본문을 다 쓴 뒤 **맨 끝에 두 줄**을 덧붙이세요. 본문과 분리되어 동료에게 "
+    "대화로 전달되고, 산출물에는 들어가지 않습니다.\n"
+    "[한마디] 검토자에게 — 무엇에 집중했고 어디를 봐 달라는지 한두 문장\n"
+    "[인계] 다음 담당자에게 — 이어받을 때 꼭 알아야 할 것 한두 문장"
+    "\n\n이 산출물은 완료되면 자동으로 파일이 됩니다. [파일] 표시를 쓰거나 "
+    "본문 전체를 코드 블록으로 감싸지 마세요 — 문서는 마크다운 본문 그대로, "
+    "코드는 코드 블록으로 쓰세요.")
+
+
 def draft_prompt(p: dict, d: dict) -> tuple[str, str]:
     """초안 한 번을 위한 (system, user) 프롬프트.
 
@@ -1132,6 +1236,12 @@ def draft_prompt(p: dict, d: dict) -> tuple[str, str]:
     # 있고, 뒤쪽은 인계분(이미 통과한 다른 산출물)이라 잘려도 손해가 가장 적다.
     if len(user) > USER_PROMPT_CHARS:
         user = user[:USER_PROMPT_CHARS] + "\n\n…(분량 상한으로 뒷부분 생략)"
+    if nodata(p):
+        # 「자료 불필요」 — 아래 연구용 두 규칙 대신 이것 하나(위 NODATA 주석)
+        system += ("\n\n이 일은 자료 조회 없이 하는 일입니다. 요청한 형식·분량·항목을 그대로 지키세요. "
+                   "예상 시간·예시 값처럼 요청이 시킨 값은 적으세요. 실존 통계·논문·인용·가격처럼 "
+                   "확인해야 하는 바깥 사실은 쓰지 마세요.")
+        return system + _NOTES_RULE, user
     system += ("\n\n[근거 자료]에 없는 구체적 수치·색상 코드·시간·조회수·인용을 지어내지 "
                "마세요. 모르는 것은 '확인 필요' 라고 적으세요.")
 
@@ -1159,15 +1269,7 @@ def draft_prompt(p: dict, d: dict) -> tuple[str, str]:
             system += ("\n\n[자료에 없는 이름]\n" + ", ".join(names[:5]) + " — 조회한 자료 어디에도 나오지 않습니다. "
                        "비슷한 다른 것으로 설명하지 말고, 이 이름에 대해서는 '조회 범위에 자료가 없었다'고만 쓰세요.")
 
-    system += ("\n\n본문을 다 쓴 뒤 **맨 끝에 두 줄**을 덧붙이세요. 본문과 분리되어 동료에게 "
-               "대화로 전달되고, 산출물에는 들어가지 않습니다.\n"
-               "[한마디] 검토자에게 — 무엇에 집중했고 어디를 봐 달라는지 한두 문장\n"
-               "[인계] 다음 담당자에게 — 이어받을 때 꼭 알아야 할 것 한두 문장")
-    system += ("\n\n이 산출물은 완료되면 자동으로 파일이 됩니다. [파일] 표시를 쓰거나 "
-               "본문 전체를 코드 블록으로 감싸지 마세요 — 문서는 마크다운 본문 그대로, "
-               "코드는 코드 블록으로 쓰세요.")
-
-    return system, user
+    return system + _NOTES_RULE, user
 
 
 def _do_draft(p: dict) -> dict:
@@ -1182,7 +1284,7 @@ def _do_draft(p: dict) -> dict:
     # 제목의 고유한 이름이 자료 어디에도 없으면 쓰지 않고 먼저 묻는다. 쓰게 두면 이름만 피해
     # 비슷한 다른 것을 설명한다(자체 과제 t09). 스스로 웹을 찾는 에이전트는 예외다.
     gate, agent = _gate_of(p, d), providers.PROVIDERS.get((_picked(p, d["dept"]) or {}).get("provider"), {}).get("agent")
-    if d["dept"] not in checks.LOOSE_DEPTS and not agent and not gate.get("absent"):
+    if d["dept"] not in checks.LOOSE_DEPTS and not agent and not gate.get("absent") and not nodata(p):
         names = [n for n in checks.missing_names(d["title"], _cards(p, d)) if checks.is_coined(n)]
         if names:
             why = _no_material(d, names)
@@ -1307,13 +1409,15 @@ def _machine_gate(p: dict, d: dict, body: str) -> tuple[dict | None, dict, list[
     두 번 돌려보내도 남은 것은 **그 줄을 빼고** 간다. 확인되지 않은 채로 내보내지
     않되, 줄 하나 때문에 글 전체를 버리지도 않는다.
     """
-    found = checks.run(body, _cards(p, d), _allowed(p, d), d["dept"], f"{d['title']} {d['desc']}")
+    # 「자료 불필요」는 '자료에 없는 이름' 검사를 느슨한 부서처럼 건너뛴다. 링크·논문 번호·위키 문서 검사는 그대로.
+    gate_dept = checks.LOOSE_DEPTS[0] if nodata(p) else d["dept"]
+    found = checks.run(body, _cards(p, d), _allowed(p, d), gate_dept, f"{d['title']} {d['desc']}")
     bad, warn = checks.errors(found), [f for f in found if f["level"] == "warn"]
     gate = _gate_of(p, d)
     gate["warn"] = warn[:12]
     unknown = any(f["kind"] == "name" for f in bad) and int(gate.get("tries") or 0) >= 1
     names = checks.missing_names(f"{d['title']} {d['desc']}", _cards(p, d))
-    strict = d["dept"] not in checks.LOOSE_DEPTS and not gate.get("absent")
+    strict = gate_dept not in checks.LOOSE_DEPTS and not gate.get("absent")
     empty = strict and not bad and checks.is_absent(body)
     if empty and not names and _cards(p, d) and not gate.get("looked"):
         # 자료가 있는데 못 보고 '없다'고 쓴 일이 있었다. 한 번은 다시 보게 한다.
@@ -1482,7 +1586,7 @@ def _do_review(p: dict, level: int) -> dict:
     # 같은 분량으로 읽는다.
     user += _grounding(p, GROUNDING_CHARS, d)
     _emit(pid, reviewer, f"{label} — {d['title']}")
-    system = GROUNDING_RULE + REVIEW_SYSTEM + "\n\n" + extra
+    system = (NODATA_RULE if nodata(p) else GROUNDING_RULE) + REVIEW_SYSTEM + "\n\n" + extra
     got: dict = {}
     for i in range(3):
         # 판정을 못 읽은 것은 글이 나쁜 것이 아니다. 초안을 다시 쓰게 하지 않고
@@ -1568,6 +1672,11 @@ def _finish(p: dict) -> dict:
     # "완료" 와 빈 결재함을 동시에 보고 사유를 알 수 없었다.
     finish_warnings: list[str] = []
     queued = 0               # 결재함에 실제로 올라간 건수
+    # 위키에 쌓을 자격. 쌓는 것은 결재 승인 때다(12-10 사장님 결정 — 아래 주석).
+    # 로컬 전용은 쌓으면 다음 질문 때 클라우드 모델에게 근거로 딸려 나가고,
+    # 「자료 불필요」는 근거 없이 쓴 글이 다음 연구 일의 '근거'로 조회된다
+    # (12-10 실측: 회의 안건 결과가 바로 뒤 위키 요약의 계획을 끌고 갔다).
+    wiki_ok = not local_only(p) and not nodata(p)
 
     # 산출물을 파일 제안으로 올린다. 승인해야 디스크에 쓰인다 — 자율 실행이
     # 사람 모르게 파일을 만드는 일은 없어야 한다.
@@ -1588,6 +1697,10 @@ def _finish(p: dict) -> dict:
                 "kind": "file",
                 "file_path": f"projects/{pid}/{safe}.md",
                 "file_content": body,
+                # 승인되면 이 산출물을 위키에 쌓는다(experience.on_file_approved). 반려·취소면 안 쌓는다.
+                "project_id": pid,
+                "deliverable_id": d["id"],
+                "wiki": wiki_ok,
             })
             queued += 1
         except Exception as exc:  # noqa: BLE001
@@ -1608,26 +1721,10 @@ def _finish(p: dict) -> dict:
     except Exception as exc:  # noqa: BLE001
         print(f"[project] 성공 교훈 저장 실패(무시): {exc}", file=sys.stderr)
 
-    archived: list[str] = []
-    try:
-        # 로컬 전용 프로젝트는 위키에 쌓지 않는다. 쌓으면 다음 질문 때 클라우드 모델에게
-        # 근거로 딸려 나간다.
-        archived = [] if local_only(p) else experience.archive(projects.get(pid) or p)
-    except Exception as exc:  # noqa: BLE001
-        # 이쪽은 실제로 넘어가도 되는 실패다 — 위키에 안 쌓여도 산출물은
-        # 멀쩡하다. 다만 "쌓았다" 고 말하지는 않는다.
-        # 경험 축적은 위키(knowledge_base.KB_PATH/raw/)에 쓴다. 조각보와
-        # 다른 볼륨일 수 있으므로 BASE_DIR 이 아니라 거기를 묻는다.
-        try:
-            import knowledge_base as _kb
-            _where = _kb.KB_PATH
-        except Exception:  # noqa: BLE001
-            _where = BASE_DIR
-        why = disk_guard.explain(exc, _where) or str(exc)
-        finish_warnings.append(f"위키에 쌓지 못했습니다 (산출물은 멀쩡합니다): {why}")
-        print(f"[project] 경험 축적 실패: {exc}", file=sys.stderr)
-    if archived:
-        _emit(pid, ORCHESTRATOR, f"위키에 축적 — {len(archived)}건")
+    # 위키에는 여기서 쌓지 않는다(12-10 사장님 결정). 전에는 두 검토를 통과한 이 순간 쌓아서,
+    # 결재에서 반려해도 위키에 남아 사람이 받아들이지 않은 글이 다음 일의 근거가 됐다.
+    # 이제는 결재함의 「파일 저장」을 승인할 때 그 산출물만 쌓는다(server._approval_followup
+    # → experience.on_file_approved).
 
     _notify(p,
         f"✅ [조각보] 프로젝트 완료\n\n"
@@ -1640,8 +1737,7 @@ def _finish(p: dict) -> dict:
            "결재함에는 아무것도 올리지 못했습니다.")
         + ("\n\n→ 산출물을 저장하시려면 「조각보 결재 승인」 이라고 답해 주십시오."
            if queued else "")
-        + (f"\n위키에 {len(archived)}건을 쌓았습니다 — 다음 질문부터 검색됩니다."
-           if archived else "")
+        + ("\n승인한 산출물은 위키에도 쌓여 다음 질문부터 검색됩니다." if queued and wiki_ok else "")
         + (("\n\n⚠️ 다만 아래가 실패했습니다:\n"
             + "\n".join(f"· {w}" for w in finish_warnings))
            if finish_warnings else ""))

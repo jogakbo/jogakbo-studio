@@ -59,6 +59,19 @@ class Lite(unittest.TestCase):
         self.assertEqual(st, 503)
         self.assertIn("모델이 없습니다", r["error"])
 
+    def test_tool_asks_get_fixed_reply(self):
+        # 12-09: 7B 모델은 "주소를 주시면 위키에 넣을 수 있습니다" 라고 지어냈다. 모델을 부르지 않는다.
+        sid = lb.handle("POST", "/api/sessions", {})[1]["session"]["id"]
+        for q in ("https://example.com 읽고 요약해 줘", "이 내용 위키에 넣어 줘"):
+            st, r = lb.handle("POST", f"/api/sessions/{sid}/chat", {"message": q})
+            self.assertEqual((st, r["message"]["content"]), (200, lb.TOOL_REPLY))
+        self.assertEqual(self.sent, [])
+        self.assertIn("자료 넣기", lb.TOOL_REPLY)
+        # 첨부 파일 경로가 있으면 읽을 수 있으므로 모델에 넘긴다
+        lb.handle("POST", f"/api/sessions/{sid}/chat",
+                  {"message": "첨부: workspace/uploads/a.txt 를 위키에 넣을지 판단해 줘"})
+        self.assertEqual(len(self.sent), 1)
+
     def test_bad_id(self):
         self.assertEqual(lb.handle("GET", "/api/sessions/../../x/messages")[0], 404)
 

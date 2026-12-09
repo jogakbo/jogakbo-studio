@@ -131,3 +131,33 @@ class Pdf(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+HAVE_KIND = HAVE and any(v.get("kind") for v in k.kb.load_graph()["nodes"].values())
+
+
+@unittest.skipUnless(HAVE_KIND, "자료 종류(kind)가 든 그래프 없음")
+class Kind(unittest.TestCase):
+    """12-10 자료 종류 필터: 걸면 그 종류만, 안 걸면 예전과 같다."""
+
+    def test_filter_keeps_only_that_kind(self):
+        r = k.search_nodes("MCP 와 CLI 비교", limit=5, kind="blog")
+        self.assertTrue(r["ok"])
+        hits = r["data"]["hits"]
+        self.assertTrue(hits)
+        self.assertTrue(all(h["kind"] == "blog" for h in hits))
+
+    def test_several_kinds_and_spaces(self):
+        hits = k.search_nodes("모델 비교", limit=8, kind=" blog , community ")["data"]["hits"]
+        self.assertTrue(all(h["kind"] in ("blog", "community") for h in hits))
+
+    def test_no_filter_is_unchanged_and_carries_kind(self):
+        hits = k.search_nodes("GRPO", limit=5)["data"]["hits"]
+        self.assertTrue(all("kind" in h for h in hits))
+        # 개념 노드는 종류가 없다 — 빈 값으로 온다
+        self.assertTrue(any(h["kind"] == "" for h in hits))
+
+    def test_bad_kind_is_invalid_argument(self):
+        r = k.search_nodes("x", kind="paper,잡지")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"]["code"], "invalid_argument")

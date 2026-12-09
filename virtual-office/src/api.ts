@@ -153,7 +153,14 @@ export interface RouterStatus {
 
 /** 출처. 같은 폴더에 섞여 있던 셋을 구분한다 — 사람이 정리한 노드,
  *  arXiv 에서 모은 논문, 에이전트가 만든 산출물. 근거의 무게가 다르다. */
-export type KbOrigin = 'node' | 'reference' | 'experience' | 'injected' | 'unknown';
+export interface KbAddResult {
+  ok: boolean; error?: string;
+  path?: string; title?: string; chars?: number;
+  pdf?: string; url?: string; duplicate?: boolean;
+}
+export interface KbExamples { total: number; added: number }
+
+export type KbOrigin ='node' | 'reference' | 'experience' | 'injected' | 'unknown';
 
 export interface KbFile {
   path: string;          // 위키 루트 기준 상대경로 (예: concepts/ppo.md)
@@ -163,6 +170,8 @@ export interface KbFile {
   mtime: number;         // **로컬** 수정시각(초). 깃 동기화 시각이 아니다.
   origin: KbOrigin;
   kind?: 'pdf';
+  /** 자료 종류(references/ 만): paper·book·news·blog·community·media·docs·code·unknown */
+  skind?: string;
 }
 
 export interface KbFolder {
@@ -172,6 +181,8 @@ export interface KbFolder {
   count: number;
   mtime: number;         // 폴더 안에서 가장 최근 파일
   files: KbFile[];
+  /** 있으면 이 순서로 종류별 하위 칸을 그린다(건수 있는 종류만) */
+  kinds?: { kind: string; label: string }[];
 }
 
 export interface KbTree {
@@ -676,6 +687,19 @@ export const api = {
         body: JSON.stringify(payload),
       })
     ),
+  /* 자료 넣기: 파일(base64)·웹 주소·글 → raw/articles (모델 없음). 실패도 늘 {ok:false, error} 로 돌려준다 */
+  knowledgeAdd: (payload: { kind: 'file'; name: string; data: string }
+                        | { kind: 'url'; url: string; title?: string }
+                        | { kind: 'text'; title?: string; content: string }) =>
+    safeJson<KbAddResult>(fetch(`${API_BASE}/knowledge/add`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    })).then(r => r ?? { ok: false, error: '서버 응답이 없습니다' }),
+  /* 예제 자료: 설치판의 docs/examples → 위키 raw/articles/example-*.md */
+  knowledgeExamples: () => safeJson<KbExamples>(fetch(`${API_BASE}/knowledge/examples`)),
+  knowledgeExamplesSet: (action: 'add' | 'remove') =>
+    safeJson<KbExamples & { ok: boolean; files?: string[]; error?: string }>(fetch(`${API_BASE}/knowledge/examples`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+    })),
   /* ⬆ 백업 = git add/commit/pull/push */
   knowledgeSync: (message?: string) =>
     safeJson<{ ok: boolean; steps: any[]; status: KnowledgeStatus }>(
@@ -898,7 +922,7 @@ export const api = {
       })
     ),
 
-  /* 축적된 경험 — 검토를 통과한 프로젝트가 위키에 쌓인 수 */
+  /* 축적된 경험 — 검토를 통과하고 결재 승인된 산출물이 위키에 쌓인 수 */
   experienceStats: () =>
     safeJson<{ available: boolean; count: number; latest?: string; path?: string }>(
       fetch(`${API_BASE}/experience`)),
@@ -947,11 +971,11 @@ export const api = {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),
       })),
-  createProject: (idea: string, choice: ModelChoice | null = null) =>
+  createProject: (idea: string, choice: ModelChoice | null = null, kind: 'nodata' | null = null) =>
     safeJson<{ ok: boolean; project: ProjectRow; error?: string }>(
       fetch(`${API_BASE}/projects`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idea, choice }),
+        body: JSON.stringify(kind ? { idea, choice, kind } : { idea, choice }),
       })
     ),
   /** approve = 착수 승인, resume = 정지 해제, cancel = 접기 */
