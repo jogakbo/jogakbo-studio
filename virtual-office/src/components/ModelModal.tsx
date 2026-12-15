@@ -4,8 +4,9 @@
  * 고르는 순서는 프로젝트 → 부서 → 전체 → 자동. 사람이 고른 모델은 서버가 몰래 바꾸지 않는다. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Icon from './Icon';
-import { api, deptLabels, ModelChoice, ProviderRow, ProvidersState } from '../api';
-import { deptName } from '../departments';
+import { api, ModelChoice, ProviderRow, ProvidersState } from '../api';
+import { deptName, useDepartments } from '../departments';
+import { C } from '../theme';
 
 const COST: Record<ProviderRow['cost'], string> = { free: '무료', plan: '구독 사용량', paid: '쓴 만큼 과금' };
 
@@ -29,6 +30,7 @@ interface Props {
 }
 
 export default function ModelModal({ onClose, notify, pick, only, onSaved, localDefault }: Props) {
+  const depts = useDepartments();
   const [st, setSt] = useState<ProvidersState | null>(null);
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<'pick' | 'calls'>('pick');
@@ -103,7 +105,8 @@ export default function ModelModal({ onClose, notify, pick, only, onSaved, local
             )}
             {!pick && !only && (
               <div className="md-scope" role="tablist" aria-label="어디에 적용할지">
-                {[['default', '전체 기본'], ...Object.entries(deptLabels), ['bobo', '보보 대화']].map(([id, label]) => (
+                {/* 부서는 정본 목록에서(12-10) — 옛 고정 다섯이면 사용자가 만든 부서의 모델을 고를 수 없었다 */}
+                {[['default', '전체 기본'], ...depts.map(d => [d.id, d.name]), ['bobo', '보보 대화']].map(([id, label]) => (
                   <button key={id} role="tab" aria-selected={scope === id}
                           className={`md-scope-btn ${scope === id ? 'on' : ''}`} onClick={() => setScope(id)}>
                     {label}
@@ -119,6 +122,17 @@ export default function ModelModal({ onClose, notify, pick, only, onSaved, local
                 텔레그램·디스코드는 아직 Hermes 설정을 따릅니다.
               </p>
             )}
+            {!pick && st.missing?.some(m => m.where === (bobo ? 'bobo' : scope) && m.reason !== 'hidden') && (
+              <p className="md-why" role="status" style={{ color: C.warn }}>
+                선택한 모델이 목록에서 사라졌습니다 — 아래에서 바꿔 주세요. 그동안 호출은 자동으로 고릅니다.
+              </p>
+            )}
+            {/* 이 판에서 뺀 공급자(Claude 플랜)를 골라 둔 곳 — 몰래 바꾸지 않고 알린다. 호출은 멈춘다. */}
+            {!pick && st.missing?.filter(m => m.where === (bobo ? 'bobo' : scope) && m.reason === 'hidden').map(m => (
+              <p key={m.provider} className="md-why" role="status" style={{ color: C.warn }}>
+                {m.provider === 'claude' ? 'Claude 플랜' : m.provider}: {m.why} 그동안 이 자리의 호출은 멈춥니다.
+              </p>
+            ))}
             <p className="md-now">
               지금: <b>{bobo && !current ? '자동 (Hermes 설정 그대로)' : choiceLabel(current, st.providers)}</b>
               {!pick && scope !== 'default' && !bobo && !current && ` (전체 기본을 따름: ${choiceLabel(st.default, st.providers)})`}
@@ -169,7 +183,12 @@ export default function ModelModal({ onClose, notify, pick, only, onSaved, local
                                   disabled={busy || !prov.ready || !m.available} title={m.why || m.id}
                                   onClick={() => void choose({ provider: prov.id, model: m.id })}>
                             <span>{m.label}</span>
-                            <small>{!m.available ? '지금 안 됨' : m.context ? `${Math.round(m.context / 1000)}K` : ''}</small>
+                            {/* 이유를 글로 보인다(12-10). 전에는 '지금 안 됨' 만 있고 이유는 마우스를 올려야 보였다. */}
+                            <small className={m.warn?.length ? 'md-warn' : undefined}>
+                              {!m.available ? (m.why || '지금 안 됨')
+                                : m.warn?.length ? m.warn.join(' · ')
+                                : m.context ? `${Math.round(m.context / 1000)}K` : ''}
+                            </small>
                             {on && <Icon name="check" size={13} />}
                           </button>
                         );
@@ -298,6 +317,9 @@ function PlanBox({ p, st, reload, notify }: {
           )}
           {gpt.error && <p className="md-why">{gpt.error}</p>}
         </>
+      )}
+      {gpt && (
+        <p className="md-note">미리보기 기능입니다. 유료로 팔거나 원격으로 여러 사람에게 배포하려면 OpenAI 에 따로 신청해야 합니다.</p>
       )}
       {gpt?.connected && (
         <p className="md-note">

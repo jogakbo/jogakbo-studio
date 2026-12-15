@@ -19,7 +19,10 @@ from pathlib import Path
 DIR = Path(__file__).resolve().parent.parent / "logs" / "calls"
 _LOCK = threading.Lock()
 FIELDS = ("provider", "requested", "actual", "ok", "secs", "tokens_in", "tokens_out",
-          "finish", "purpose", "ref", "dept", "error", "fallbacks")
+          "finish", "purpose", "ref", "dept", "error", "fallbacks", "verify")
+# provider "truth_verify" 줄은 모델 호출이 아니라 검증기가 답을 고친 기록이다(bridge/truth_verify.py).
+# 횟수·한도·모델 요약에 넣지 않는다.
+NOT_CALLS = {"truth_verify"}
 
 
 def record(row: dict) -> dict:
@@ -51,14 +54,14 @@ def rows(days: float = 7) -> list[dict]:
 def used_today(provider: str) -> int:
     """오늘(이 PC 시각) 그 프로바이더를 부른 횟수. 실패도 센다."""
     day = time.strftime("%Y-%m-%d")
-    return sum(1 for r in rows(1.1) if r.get("provider") == provider
+    return sum(1 for r in rows(1.1) if r.get("provider") == provider and provider not in NOT_CALLS
                and time.strftime("%Y-%m-%d", time.localtime(r["ts"])) == day)
 
 
 def summary(days: float = 7) -> dict:
     g: dict[tuple, dict] = defaultdict(lambda: {"calls": 0, "failed": 0, "secs": 0.0,
                                                 "tokens_in": 0, "tokens_out": 0, "unknown_tokens": 0})
-    rs = rows(days)
+    rs = [r for r in rows(days) if r.get("provider") not in NOT_CALLS]
     for r in rs:
         x = g[(r.get("provider") or "?", r.get("actual") or r.get("requested") or "?")]
         x["calls"] += 1

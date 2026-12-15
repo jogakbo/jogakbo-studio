@@ -9,6 +9,7 @@ MCP 서버·보보·스튜디오가 모두 이 함수들을 부른다. 저장소
     read_node(path, range="", max_chars=8000)
     neighbors(slug, edge_types=None, hops=1, limit=20, max_degree=60)
     resolve_citation(path, quote)
+    evidence(path, lines)          # 근거 줄 {path, line, text, kind, kind_from, note} (12-10 줄 단위 출처)
 
 모든 반환은 봉투 {ok, data|error, truncated, next, elapsed_ms} 이고, 자료를 돌려주는 곳마다
 source{path, commit, locator} 가 붙는다. 모르는 것은 지어내지 않는다 — locator 를 못 찾으면
@@ -17,6 +18,7 @@ source{path, commit, locator} 가 붙는다. 모르는 것은 지어내지 않�
 from __future__ import annotations
 
 import builtins
+import importlib.util
 import re
 import sys
 import time
@@ -55,6 +57,77 @@ _EDGE_ORIGIN = {"related": "frontmatter", "contrasts-with": "frontmatter", "is-a
                 "uses": "frontmatter", "applies-to": "frontmatter", "wikilink": "body",
                 "source": "frontmatter", "same-work": "frontmatter", "authored-by": "frontmatter",
                 "cites": "citations.json", "co-author": "computed", "co-cites": "computed"}
+
+
+# ── 줄 단위 출처 종류 (2026-12-10, knowledge-base/scripts/line_kind.py · SCHEMA 「줄 단위 출처 표시」) ──
+# 문서 종류(kind)만으로는 논문 문서 안에 섞인 커뮤니티 수치(PocketRL '7.3시간')를 못 가린다. 줄마다
+# 꼬리표 〔kind:…〕 > 소제목 꼬리표 > frontmatter 출처 항목 > 문서 종류 순으로 정한다. 못 정하면 None.
+_LK: object = None
+_LK_CACHE: dict[str, tuple[float, list[dict]]] = {}
+
+
+def _line_kind_mod():
+    global _LK
+    if _LK is None:
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "kb_line_kind", kb.KB_PATH / "scripts" / "line_kind.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _LK = mod
+        except Exception:  # noqa: BLE001 — 위키 쪽 모듈이 없으면 문서 종류로만 답한다
+            _LK = False
+    return _LK or None
+
+
+def _line_kinds(f: Path) -> list[dict]:
+    rel = _rel(f)
+    mt = f.stat().st_mtime
+    hit = _LK_CACHE.get(rel)
+    if hit and hit[0] == mt:
+        return hit[1]
+    mod = _line_kind_mod()
+    text = f.read_text(encoding="utf-8", errors="replace")
+    if mod:
+        kinds = mod.line_kinds(text, rel)
+    else:
+        nk = ((kb.load_graph().get("nodes") or {}).get(f.stem) or {}).get("kind") or ""
+        kinds = [{"kind": nk, "kind_from": "doc" if nk else "none", "note": ""}] * len(text.splitlines())
+    _LK_CACHE[rel] = (mt, kinds)
+    return kinds
+
+
+def _rows(f: Path, nums: list[int], lines: list[str] | None = None) -> list[dict]:
+    """근거 줄 — truth_verify 형식 {path, line, text, kind, kind_from, note}. line 은 1부터.
+    text 는 꼬리표를 떼어 낸 줄(종류는 kind 에), kind 는 못 정하면 None(개념·비교 문서 등)."""
+    lines = lines if lines is not None else f.read_text(encoding="utf-8", errors="replace").splitlines()
+    kinds, rel = _line_kinds(f), _rel(f)
+    mod = _line_kind_mod()
+    out = []
+    for n in nums:
+        if not 1 <= n <= len(lines) or not lines[n - 1].strip():
+            continue
+        k = kinds[n - 1] if n - 1 < len(kinds) else {"kind": "", "kind_from": "none", "note": ""}
+        text = mod.strip_tag(lines[n - 1]) if mod else lines[n - 1]
+        out.append({"path": rel, "line": n, "text": text.strip(), "kind": k["kind"] or None,
+                    "kind_from": k["kind_from"], "note": k.get("note") or ""})
+    return out
+
+
+def _span(locator: str) -> list[int]:
+    m = re.match(r"^L(\d+)-L(\d+)$", locator or "")
+    return list(builtins.range(int(m.group(1)), int(m.group(2)) + 1)) if m else []
+
+
+def evidence(path: str, lines: list[int] | str) -> dict:
+    """경로와 줄 번호(목록 또는 'L10-L20') → 근거 줄들. 검증기(bridge/truth_verify)·라이트 보보용."""
+    t0 = time.perf_counter()
+    f = _safe(path or "")
+    if not f:
+        return _err(t0, "not_found", f"노드가 없습니다: {path}")
+    nums = _span(lines) if isinstance(lines, str) else [int(x) for x in (lines or [])]
+    loc = lines if isinstance(lines, str) else ""
+    return _ok(t0, {"evidence": _rows(f, nums), "source": _src(_rel(f), loc)})
 
 
 # ── 봉투 ────────────────────────────────────────────────────────────────
@@ -156,16 +229,17 @@ def search_nodes(query: str, limit: int = 5, scope: str = "all", hops: int = 1,
             continue
         why = d.get("why") or ""
         matched = "graph" if d.get("hop") else ("vector" if "임베딩" in why else "lexical")
-        excerpt, loc = "", ""
+        excerpt, loc, ev = "", "", []
         f = _safe(path) if path else None
         if f:
             text = f.read_text(encoding="utf-8", errors="replace")
             excerpt = kb._relevant_slice(text, query, 400).replace("…(앞부분 생략)\n", "")[:400]  # noqa: SLF001
             loc = _locate(text.splitlines(), excerpt)
+            ev = _rows(f, _span(loc), text.splitlines())
         hits.append({"slug": d["slug"], "path": path, "title": d.get("title") or d["slug"],
                      "type": d.get("type") or "", "kind": nkind,
                      "score": round(float(d.get("score") or 0), 4),
-                     "matched": matched, "why": why, "excerpt": excerpt,
+                     "matched": matched, "why": why, "excerpt": excerpt, "evidence": ev,
                      "source": _src(path, loc, rev) if path else _src(d["slug"], "", rev)})
         if len(hits) >= int(limit):
             break
@@ -210,7 +284,14 @@ def read_node(path: str, range: str = "", max_chars: int = 8000) -> dict:  # noq
         out.append(lines[i])
         n += len(lines[i]) + 1
     rel = _rel(f)
+    lk, mod = _line_kinds(f), _line_kind_mod()
+    # 문서 종류와 다른 줄(꼬리표·소제목 꼬리표)만 따로 적는다. 나머지 본문 줄은 doc_kind 다.
+    doc_k = mod.doc_kind(fm, rel) if mod else ""
+    odd = [{"line": i + 1, "kind": lk[i]["kind"] or None, "kind_from": lk[i]["kind_from"],
+            "note": lk[i].get("note") or ""}
+           for i in builtins.range(a - 1, min(b, len(lk))) if lk[i]["kind_from"] in ("line", "section")]
     return _ok(t0, {"path": rel, "title": str(fm.get("title") or f.stem), "frontmatter": fm,
+                    "doc_kind": doc_k or None, "line_kinds": odd,
                     "body": "\n".join(out), "line_range": f"L{a}-L{b}", "total_lines": len(lines),
                     "source": _src(rel, f"L{a}-L{b}")}, truncated=cut)
 
@@ -361,6 +442,7 @@ def resolve_citation(path: str, quote: str) -> dict:
     kind, a, b = found
     ctx = "\n".join(lines[max(0, a - 1):min(len(lines), b + 2)])
     return _ok(t0, {"found": True, "match": kind, "locator": f"L{a + 1}-L{b + 1}", "context": ctx[:1200],
+                    "evidence": _rows(f, list(builtins.range(a + 1, b + 2)), lines),
                     "source": _src(rel, f"L{a + 1}-L{b + 1}")})
 
 

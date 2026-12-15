@@ -21,6 +21,7 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 import sys
 import time
 import subprocess
@@ -112,7 +113,8 @@ def _activity() -> dict:
 # 보보 설치 위치: HERMES_HOME, 없으면 스튜디오 옆 secretary 폴더(조각보 묶음의 기본 배치).
 HERMES_DIR = os.environ.get("HERMES_HOME") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "secretary")
-ASSISTANT_BASE = "http://127.0.0.1:8642"
+# 시험용으로 바꿀 수 있다(MT_ASSISTANT_BASE) — 게이트웨이가 꺼진 경우를 진짜 서버를 끄지 않고 잰다.
+ASSISTANT_BASE = os.environ.get("MT_ASSISTANT_BASE") or "http://127.0.0.1:8642"
 
 # 대화는 길다(디스코드 실측 27초). 목록·히스토리는 짧다. 같은 값을 쓰면
 # 한쪽이 반드시 틀린다 — 짧으면 멀쩡한 답을 끊고, 길면 죽은 게이트웨이를
@@ -155,12 +157,18 @@ def _assistant_call(method: str, path: str, payload: dict | None = None,
                     timeout: int = ASSISTANT_TIMEOUT_READ) -> tuple[int, dict]:
     """(HTTP 상태, 본문). 예외를 올리지 않는다 — 화면이 사유를 받아야 한다.
 
-    Hermes 가 없으면(처음 내려받은 사람) 가벼운 보보(bridge/lite_bobo.py)가 같은 모양으로 답한다.
-    Hermes 를 설치하고 키를 넣으면 그다음부터 Hermes 로 간다(가벼운 보보 대화는 따로 남는다)."""
+    Hermes 가 없으면(처음 내려받은 사람) 기본 보보(bridge/lite_bobo.py)가 같은 모양으로 답한다.
+    Hermes 를 설치하고 키를 넣으면 그다음부터 Hermes 로 간다(기본 보보 대화는 따로 남는다)."""
     key = _assistant_key()
-    if not key:
+    if not key or _lite_path(path):
+        # lite_ 로 시작하는 대화는 기본 보보 것이다(게이트웨이가 꺼졌을 때 넘겨 만든 대화 포함) — 키가 있어도.
         import lite_bobo
         return lite_bobo.handle(method, path, payload)
+    if time.time() < _GW_DOWN_UNTIL[0]:
+        # 방금 거절당했다 — 10초 동안은 다시 두드리지 않는다(Windows 는 거절에 2초쯤 걸린다)
+        return _gateway_down(method, path, payload)
+    if isinstance(payload, dict) and "auto_once" in payload:
+        payload = {k: v for k, v in payload.items() if k != "auto_once"}   # 서버가 쓰는 표시 — Hermes 엔 보내지 않는다
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
         ASSISTANT_BASE + path, data=data, method=method,
@@ -199,9 +207,77 @@ def _assistant_call(method: str, path: str, payload: dict | None = None,
                 "hint": "게이트웨이는 살아 있습니다. 무료 모델 라우터가 느린 "
                         "모델을 골랐을 수 있습니다 — 잠시 뒤 다시 물어보시거나 "
                         "질문을 짧게 나눠 주십시오."}
-        return 503, {"error": f"보보에 닿지 못했습니다: {txt}",
+        if _gateway_refused(e):
+            # 키는 있는데 8642 가 받지 않는다(게이트웨이 꺼짐) — 오류 대신 기본 보보로 넘긴다(12-10).
+            _GW_DOWN_UNTIL[0] = time.time() + 10
+            return _gateway_down(method, path, payload)
+        return 503, {"error": "보보에 닿지 못했습니다",
+                     "detail": txt[:300],
                      "hint": "게이트웨이가 꺼져 있을 수 있습니다 — "
                              "1. 전체 시작.bat"}
+
+
+GATEWAY_DOWN_NOTE = "보보 본체(Hermes)가 응답하지 않아 기본 보보가 대신 답했습니다."
+# Hermes 대화 id → 넘겨 받은 기본 보보 대화 id. 서버가 다시 뜨면 잊는다(새 가벼운 대화가 생길 뿐).
+_LITE_FOR: dict[str, str] = {}
+_GW_DOWN_UNTIL = [0.0]
+
+
+def _lite_path(path: str) -> bool:
+    return path.startswith("/api/sessions/lite_")
+
+
+def _gateway_refused(e: Exception) -> bool:
+    """연결 자체가 거절됨(포트에 아무도 없음). 타임아웃·HTTP 오류와 구분한다 — 그 둘은 게이트웨이가 살아 있다."""
+    reason = getattr(e, "reason", e)
+    return isinstance(reason, (ConnectionRefusedError, ConnectionResetError)) or (
+        "10061" in str(e) or "refused" in str(e).lower())
+
+
+def _lite_for(hermes_sid: str) -> str:
+    """Hermes 대화를 이어 받을 기본 보보 대화(없으면 만든다)."""
+    import lite_bobo
+    sid = _LITE_FOR.get(hermes_sid)
+    if sid:
+        try:
+            lite_bobo._load(sid)  # noqa: SLF001
+            return sid
+        except KeyError:
+            pass
+    sid = lite_bobo.create(f"이어 받음 · {hermes_sid[:40]} · {uuid.uuid4().hex[:4]}")["id"]
+    _LITE_FOR[hermes_sid] = sid
+    return sid
+
+
+def _gateway_down(method: str, path: str, payload: dict | None) -> tuple[int, dict]:
+    """게이트웨이가 꺼졌을 때: 상태·새 대화·질문은 기본 보보가 받고 한 줄 알린다. 나머지는 사유와 함께 503."""
+    import lite_bobo
+    base = path.partition("?")[0]
+    if base == "/health":
+        st, body = lite_bobo.handle("GET", "/health")
+        return 200, {**body, "gateway_down": True, "notice": GATEWAY_DOWN_NOTE}
+    if base == "/api/sessions":
+        st, body = lite_bobo.handle(method, path, payload)
+        return st, {**body, "gateway_down": True, "notice": GATEWAY_DOWN_NOTE}
+    m = re.fullmatch(r"/api/sessions/([^/]+)/chat", base)
+    if m and method == "POST":
+        st, body = lite_bobo.handle("POST", f"/api/sessions/{_lite_for(m.group(1))}/chat", payload)
+        return st, {**body, "gateway_down": True, "notice": GATEWAY_DOWN_NOTE}
+    return 503, {"error": "보보 본체(Hermes)가 꺼져 있어 이 대화를 열지 못했습니다",
+                 "gateway_down": True,
+                 "hint": "새 질문은 기본 보보가 받습니다. Hermes 를 다시 켜려면 1. 전체 시작.bat"}
+
+
+def _chat_error_korean(st: int, body: dict) -> dict:
+    """Hermes 가 돌려준 실패(영어 원문)를 한국어 한 줄 + [다시]·[다른 모델로] 로. 원문은 detail 에만 둔다."""
+    import lite_bobo
+    raw = str(body.get("detail") or body.get("error") or "")
+    if body.get("gateway_down") or st == 504:
+        return body
+    said = lite_bobo.korean_error(RuntimeError(f"{st} {raw}"))
+    return {**body, "error": f"보보가 {said}.", "detail": raw[:300], "code": "model_blocked",
+            "actions": ["retry", "other_model"],
+            "hint": "[다시] 를 누르거나, [다른 모델로] 로 이번 한 번만 자동 모델에 맡길 수 있습니다."}
 
 
 def _disk_block() -> dict:
@@ -2366,8 +2442,13 @@ class Handler(BaseHTTPRequestHandler):
         # ── GET /api/assistant/*  (보보 중계 — 읽기)
         elif path == "/api/assistant/health":
             st, body = _assistant_call("GET", "/health")
+            try:
+                import providers
+                missing = [m for m in providers.missing_choices() if m["where"] in ("bobo", "default")]
+            except Exception:  # noqa: BLE001
+                missing = []
             _json_resp(self, 200 if st == 200 else st,
-                       {"ok": st == 200, **body})
+                       {"ok": st == 200, **body, "model_missing": missing})
 
         elif path == "/api/assistant/sessions":
             # 출처·개수를 그대로 넘긴다.
@@ -2399,6 +2480,19 @@ class Handler(BaseHTTPRequestHandler):
             st, body = _assistant_call(
                 "GET", f"/api/sessions/{urllib.parse.quote(sid)}/messages")
             _json_resp(self, st, body)
+
+        # ── GET /api/assistant/sessions/{sid}/live  (답을 기다리는 동안 — 단계·경과·쓰는 중인 글)
+        # 기본 보보만 안다(12-10). Hermes 는 이 경로가 없어 {"active": false} — 화면은 경과 시간만 센다.
+        elif (path.startswith("/api/assistant/sessions/")
+              and path.endswith("/live")):
+            sid = path[len("/api/assistant/sessions/"):-len("/live")]
+            if _assistant_key() and not sid.startswith("lite_"):
+                # Hermes 는 진행 API 가 없다 — 게이트웨이 로그의 [sid] 줄로 단계(재시도·넘김·도구)를 읽는다(12-10).
+                import hermes_live
+                _json_resp(self, 200, hermes_live.live(os.path.join(HERMES_DIR, "logs", "agent.log"), sid))
+            else:
+                import lite_bobo
+                _json_resp(self, 200, lite_bobo.live(sid))
 
         # ── GET /api/notify/status  (어느 채널이 주인가)
         #
@@ -2770,7 +2864,8 @@ class Handler(BaseHTTPRequestHandler):
             mc = providers.config().get("model_choice") or {}
             out = {"providers": providers.catalog(fresh), "default": mc.get("default"),
                    "dept": mc.get("dept") or {}, "bobo": mc.get("bobo"),
-                   "bobo_ok": list(providers.BOBO_OK), "calls": call_log.summary(7)}
+                   "bobo_ok": list(providers.BOBO_OK), "calls": call_log.summary(7),
+                   "missing": providers.missing_choices()}
             try:
                 import chatgpt_plan
                 out["chatgpt"] = chatgpt_plan.state()
@@ -2898,6 +2993,19 @@ class Handler(BaseHTTPRequestHandler):
         # ── GET /api/router/status  (FreeLLMAPI 라우터)
         elif path == "/api/router/status":
             _json_resp(self, 200, _router_status())
+
+        # ── GET /api/knowledge/links[/<id>]  (링크 위키화 작업 상태, 12-11)
+        elif path == "/api/knowledge/links" or path.startswith("/api/knowledge/links/"):
+            import kb_link
+            jid = path[len("/api/knowledge/links/"):] if path.startswith("/api/knowledge/links/") else ""
+            if not jid:
+                _json_resp(self, 200, {"jobs": kb_link.recent_jobs()})
+                return
+            j = kb_link.job(jid)
+            if j is None:
+                _json_resp(self, 404, {"error": "그 작업이 없습니다(서버를 다시 띄우면 지워집니다)"})
+                return
+            _json_resp(self, 200, j)
 
         # ── GET /api/knowledge/examples  (예제 자료를 넣었는가)
         elif path == "/api/knowledge/examples":
@@ -3182,10 +3290,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             updates = self._read_body()
             allowed = {"character_name", "role", "base_prompt", "persona",
-                       "telegram_bot_token", "level", "status", "preferred_model"}
+                       "telegram_bot_token", "level", "status"}
             for k, v in updates.items():
                 if k in allowed:
                     agent[k] = v
+            # 선호 모델은 지우기만 받는다(12-10, 화면 검토 S6). 디스패처가 더 읽지 않으므로
+            # 새 값을 받아 두면 "적었는데 아무 효과가 없는" 칸이 된다. 모델은 부서별로 고른다.
+            if not str(updates.get("preferred_model", "x") or ""):
+                agent["preferred_model"] = ""
             if "character_name" in updates:
                 name = str(updates.get("character_name") or "").strip()[:20]
                 if not name:
@@ -3263,10 +3375,12 @@ class Handler(BaseHTTPRequestHandler):
             body = dict(self._read_body() or {})
             body.pop("model_override", None)        # 화면이 아니라 서버 설정이 정한다
             import providers
+            auto_once = bool(body.get("auto_once"))   # [다른 모델로] — 이번 한 번 자동
             try:
-                ov = providers.bobo_override() if _assistant_key() else None
+                ov = (providers.bobo_override(auto=auto_once)
+                      if _assistant_key() and not sid.startswith("lite_") else None)
             except providers.ProviderError as e:
-                _json_resp(self, 409, {"error": str(e)})
+                _json_resp(self, 409, {"error": str(e), "code": "model_blocked", "actions": ["other_model"]})
                 return
             if ov:
                 body["model_override"] = ov
@@ -3274,6 +3388,26 @@ class Handler(BaseHTTPRequestHandler):
             st, out = _assistant_call(
                 "POST", f"/api/sessions/{urllib.parse.quote(sid)}/chat",
                 body or {}, timeout=ASSISTANT_TIMEOUT_CHAT)
+            if st >= 400 and isinstance(out, dict) and not out.get("code") and _assistant_key() \
+                    and not sid.startswith("lite_"):
+                out = _chat_error_korean(st, out)
+            _json_resp(self, st, out)
+            return
+
+        # ── POST /api/assistant/lite_once  (Hermes 가 오래 걸릴 때 [기본 보보로 답 받기])
+        # Hermes 는 하던 생각을 계속한다(중단 API 가 없다) — 그 답은 Hermes 대화 기록에 남는다.
+        if path == "/api/assistant/lite_once":
+            body = dict(self._read_body() or {})
+            import lite_bobo
+            hsid = str(body.get("sid") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_\-]{4,80}", hsid):
+                _json_resp(self, 400, {"error": "대화 id 가 올바르지 않습니다"})
+                return
+            st, out = lite_bobo.handle("POST", f"/api/sessions/{_lite_for(hsid)}/chat",
+                                       {"message": str(body.get("message") or "")})
+            if st == 200:
+                out["notice"] = ("기본 보보가 답했습니다. 보보 본체(Hermes)는 하던 답을 계속 만들고, "
+                                 "그 답은 이 대화 기록에 남습니다.")
             _json_resp(self, st, out)
             return
 
@@ -3495,12 +3629,13 @@ class Handler(BaseHTTPRequestHandler):
             # '로컬' 로 고른 일이 클라우드로 나갈 수 있다.
             try:
                 import providers
-                pick = providers.clean_choice(body.get("choice"))
+                pick = providers.pickable(body.get("choice"))
             except providers.ProviderError as e:
                 _json_resp(self, 400, {"error": str(e)})
                 return
             proj = projects.create(idea, str(body.get("title") or ""), model_choice=pick,
-                                   kind=body.get("kind") if body.get("kind") in projects.KINDS else None)
+                                   kind=body.get("kind") if body.get("kind") in projects.KINDS else None,
+                                   dept=str(body.get("dept") or "") or None)
             _json_resp(self, 200, {"ok": True,
                                    "project": proj})
 
@@ -3754,7 +3889,7 @@ class Handler(BaseHTTPRequestHandler):
             scope, sid, choice = body.get("scope"), str(body.get("id") or ""), body.get("choice")
             try:
                 if choice is not None:
-                    choice = (providers.clean_choice(choice)
+                    choice = (providers.pickable(choice)
                               or ({"provider": "auto", "model": ""}
                                   if isinstance(choice, dict) and choice.get("provider") == "auto" else None))
             except providers.ProviderError as e:
@@ -3795,6 +3930,9 @@ class Handler(BaseHTTPRequestHandler):
             name = str(body.get("provider") or "")
             if not (providers.PROVIDERS.get(name) or {}).get("plan"):
                 _json_resp(self, 400, {"ok": False, "error": "구독 플랜 프로바이더가 아닙니다"})
+                return
+            if providers.hidden(name):
+                _json_resp(self, 400, {"ok": False, "error": providers.HIDDEN_WHY})
                 return
             try:
                 daily = max(1, min(200, int(body.get("daily") or providers.DEFAULT_PLAN_CAP)))
@@ -3983,7 +4121,6 @@ class Handler(BaseHTTPRequestHandler):
                 "level":          body.get("level", 1),
                 "base_prompt":    body.get("base_prompt", ""),
                 "persona":        body.get("persona", ""),
-                "preferred_model": str(body.get("preferred_model") or ""),
                 "status":         "Idle",
             }
             av = _clean_avatar({"department": dept_id}, body.get("avatar"))
@@ -4064,6 +4201,24 @@ class Handler(BaseHTTPRequestHandler):
             if _kb_is_git():
                 out["sync_steps"] = _kb_sync(f"add: {out['path']}")
             _json_resp(self, 200, out)
+
+        # ── POST /api/knowledge/links  {text 또는 urls[]}  (링크 → 읽기·요약·위키 문서, 백그라운드, 12-11)
+        elif path == "/api/knowledge/links":
+            if knowledge_base is None or not knowledge_base.available():
+                _json_resp(self, 409, {"ok": False, "error": "위키 폴더를 찾지 못했습니다"})
+                return
+            import kb_link
+            body = self._read_body()
+            urls = body.get("urls") if isinstance(body.get("urls"), list) else []
+            text = "\n".join([str(body.get("text") or "")] + [str(u) for u in urls])
+            found = kb_link.extract_urls(text)
+            if not found:
+                _json_resp(self, 400, {"ok": False, "error": "http:// 나 https:// 로 시작하는 주소를 찾지 못했습니다"})
+                return
+            if len(found) > kb_link.MAX_LINKS:
+                _json_resp(self, 400, {"ok": False, "error": f"한 번에 {kb_link.MAX_LINKS}개까지 넣을 수 있습니다"})
+                return
+            _json_resp(self, 200, {"ok": True, **kb_link.start_job(found)})
 
         # ── POST /api/knowledge/examples  {action: add|remove}  (예제 자료)
         elif path == "/api/knowledge/examples":

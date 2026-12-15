@@ -1114,8 +1114,13 @@ def _do_plan(p: dict) -> dict:
     if past:
         _emit(pid, ORCHESTRATOR, "지난 실패 기록을 계획에 반영합니다")
 
+    # 부서 카드의 「이 부서에 맡기기」로 들어온 일(12-10). 계획에 알려 주고, 받은 계획도
+    # 그 부서로 맞춘다 — 모델이 다른 부서를 적어도 사장님이 고른 부서가 이긴다.
+    owner = p.get("dept") if p.get("dept") in projects.known_depts() else None
+    pick = (f"[맡긴 부서] 사장님이 이 일을 {departments.name(owner)}({owner})에 맡겼습니다. "
+            f"모든 산출물의 dept 를 \"{owner}\" 로 적으십시오.\n\n") if owner else ""
     raw, exhausted = _ask(p, ORCHESTRATOR, plan_system(),
-                          f"사장님의 아이디어:\n\n{p['idea']}\n\n" + past + _grounding(p),
+                          f"{pick}사장님의 아이디어:\n\n{p['idea']}\n\n" + past + _grounding(p),
                           prefer_cloud=True)
     if exhausted:
         return _blocked(p, "계획 수립")
@@ -1133,6 +1138,9 @@ def _do_plan(p: dict) -> dict:
         if not isinstance(d, dict):
             continue
         ds.append(projects.sanitize_deliverable(d, f"d{i + 1}"))
+    if owner:
+        for d in ds:
+            d["dept"] = owner
     if not ds:
         return _pause(p, "계획에 유효한 산출물이 없습니다.")
     plan["deliverables"] = ds[:5]
@@ -1265,7 +1273,7 @@ def draft_prompt(p: dict, d: dict) -> tuple[str, str]:
     if _cards(p, d):
         system += CITE_RULE
         names = checks.missing_names(f"{d['title']} {d['desc']}", _cards(p, d))
-        if names and d["dept"] not in checks.LOOSE_DEPTS:
+        if names and not checks.loose(d["dept"]):
             system += ("\n\n[자료에 없는 이름]\n" + ", ".join(names[:5]) + " — 조회한 자료 어디에도 나오지 않습니다. "
                        "비슷한 다른 것으로 설명하지 말고, 이 이름에 대해서는 '조회 범위에 자료가 없었다'고만 쓰세요.")
 
@@ -1284,7 +1292,7 @@ def _do_draft(p: dict) -> dict:
     # 제목의 고유한 이름이 자료 어디에도 없으면 쓰지 않고 먼저 묻는다. 쓰게 두면 이름만 피해
     # 비슷한 다른 것을 설명한다(자체 과제 t09). 스스로 웹을 찾는 에이전트는 예외다.
     gate, agent = _gate_of(p, d), providers.PROVIDERS.get((_picked(p, d["dept"]) or {}).get("provider"), {}).get("agent")
-    if d["dept"] not in checks.LOOSE_DEPTS and not agent and not gate.get("absent") and not nodata(p):
+    if not checks.loose(d["dept"]) and not agent and not gate.get("absent") and not nodata(p):
         names = [n for n in checks.missing_names(d["title"], _cards(p, d)) if checks.is_coined(n)]
         if names:
             why = _no_material(d, names)
@@ -1308,7 +1316,7 @@ def _do_draft(p: dict) -> dict:
         by_s = {**(p.get("sources_by_d") or {}), d["id"]: evidence.render(cards)}
         projects.update(pid, {"cards_by_d": by_c, "sources_by_d": by_s})
         p.update(cards_by_d=by_c, sources_by_d=by_s)
-    if d["dept"] not in checks.LOOSE_DEPTS:
+    if not checks.loose(d["dept"]):
         out, n_att = checks.attach(out, _cards(p, d))
         # p 에는 방금 호출의 기록(last_call)이 들어 있어 통째로 바꾸지 않는다.
         p["gate_by_d"] = _save_gate(p, d, {**_gate_of(p, d), "attached": n_att}).get("gate_by_d") or {}
@@ -1410,14 +1418,15 @@ def _machine_gate(p: dict, d: dict, body: str) -> tuple[dict | None, dict, list[
     않되, 줄 하나 때문에 글 전체를 버리지도 않는다.
     """
     # 「자료 불필요」는 '자료에 없는 이름' 검사를 느슨한 부서처럼 건너뛴다. 링크·논문 번호·위키 문서 검사는 그대로.
-    gate_dept = checks.LOOSE_DEPTS[0] if nodata(p) else d["dept"]
-    found = checks.run(body, _cards(p, d), _allowed(p, d), gate_dept, f"{d['title']} {d['desc']}")
+    gate_loose = nodata(p) or checks.loose(d["dept"])
+    found = checks.run(body, _cards(p, d), _allowed(p, d), d["dept"], f"{d['title']} {d['desc']}",
+                       loose_override=gate_loose)
     bad, warn = checks.errors(found), [f for f in found if f["level"] == "warn"]
     gate = _gate_of(p, d)
     gate["warn"] = warn[:12]
     unknown = any(f["kind"] == "name" for f in bad) and int(gate.get("tries") or 0) >= 1
     names = checks.missing_names(f"{d['title']} {d['desc']}", _cards(p, d))
-    strict = gate_dept not in checks.LOOSE_DEPTS and not gate.get("absent")
+    strict = not gate_loose and not gate.get("absent")
     empty = strict and not bad and checks.is_absent(body)
     if empty and not names and _cards(p, d) and not gate.get("looked"):
         # 자료가 있는데 못 보고 '없다'고 쓴 일이 있었다. 한 번은 다시 보게 한다.

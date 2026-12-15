@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { pollInterval } from '../poll';
-import { AgentSummary, AgentDetail, deptLabels, api, type DialogueEntry } from '../api';
+import { AgentSummary, AgentDetail, deptLabels, api, type DialogueEntry, type ProjectRow } from '../api';
+import { openDelegate } from '../projectTemplates';
 import { deptColor, deptTint, DEPT_PALETTE } from '../deptTheme';
 import { deptName, useDepartments, deptApi, deptLimit, SYSTEM_DEPT, type DeptInfo } from '../departments';
 import AgentChat from './AgentChat';
@@ -20,8 +21,7 @@ interface Props {
   agents: AgentSummary[];
   /** 픽셀 오피스의 가동 표시. 'stopped' 가 아니면 돌고 있는 것으로 본다. */
   cycleStatus: string;
-  onDeptChat: (dept: string, msg: string) => void;
-  /** 프로젝트 탭으로. 여기는 보는 곳이고, 일은 저기서 시작한다. */
+  /** 프로젝트 탭으로. 여기는 보는 곳이다 — 일은 「＋ 새 프로젝트」 하나로 맡긴다(12-10, A안). */
   onOpenProjects?: () => void;
   /** 에이전트를 만들거나 고친 뒤 목록을 다시 읽는다(사무실 캐릭터가 바로 바뀌게). */
   onAgentsChanged?: () => void;
@@ -185,6 +185,8 @@ function DeptEditModal({ dept, onClose }: { dept: DeptInfo | null; onClose: (cha
   const [work, setWork] = useState(dept?.work ?? '');
   const [color, setColor] = useState<number>(
     dept?.color ?? (DEPT_PALETTE.findIndex((_, i) => !used.has(i)) + 1 || 6) - 1);
+  // 기계 검사 강도(12-10). 새 부서는 엄격 — 느슨함은 대본·코드처럼 문장마다 출처가 맞지 않는 일에만.
+  const [checks, setChecks] = useState<'strict' | 'loose'>(dept?.checks ?? 'strict');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -199,8 +201,8 @@ function DeptEditModal({ dept, onClose }: { dept: DeptInfo | null; onClose: (cha
     setSaving(true);
     setError('');
     const r = isNew
-      ? await deptApi.create({ name: name.trim(), work: work.trim(), color })
-      : await deptApi.update(dept!.id, { name: name.trim(), work: work.trim(), color });
+      ? await deptApi.create({ name: name.trim(), work: work.trim(), color, checks })
+      : await deptApi.update(dept!.id, { name: name.trim(), work: work.trim(), color, checks });
     setSaving(false);
     if (r.ok) onClose(true);
     else setError('저장하지 못했어요 — ' + (r.error ?? '서버가 이유를 알려 주지 않았습니다'));
@@ -246,6 +248,22 @@ function DeptEditModal({ dept, onClose }: { dept: DeptInfo | null; onClose: (cha
                   className={`am-color-dot ${color === i ? 'on' : ''}`}
                   style={{ background: hex }}
                   onClick={() => setColor(i)} />
+              ))}
+            </div>
+          </div>
+          <div className="pem-row">
+            <label className="pem-label">
+              검사 강도 <span className="pem-hint">산출물을 결재함에 올리기 전 기계가 보는 기준</span>
+            </label>
+            <div className="am-seg" role="radiogroup" aria-label="검사 강도">
+              {([
+                ['strict', '엄격', '조사·보고서처럼 사실을 쓰는 일. 근거 없는 문장·자료에 없는 이름·원문에 없는 인용을 돌려보냅니다'],
+                ['loose', '느슨', '대본·코드·카피처럼 문장마다 출처가 맞지 않는 일. 같은 것을 경고로만 남깁니다'],
+              ] as const).map(([v, label, hint]) => (
+                <button key={v} type="button" role="radio" aria-checked={checks === v}
+                  className={`am-seg-btn ${checks === v ? 'on' : ''}`} onClick={() => setChecks(v)}>
+                  <b>{label}</b><span>{hint}</span>
+                </button>
               ))}
             </div>
           </div>
@@ -511,8 +529,8 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
           {!!form.preferred_model && (
             <div className="pem-row">
               <div className="pem-note">
-                옛 설정이 남아 있습니다: 이 부서가 로컬로 돌 때 <b>{form.preferred_model}</b> 을 씁니다
-                (에이전트 한 명이 아니라 부서 전체에 걸립니다). 모델은 머리의 「AI 모델」 에서 부서별로 고르세요.
+                옛 설정 <b>{form.preferred_model}</b> 이 남아 있지만 지금은 쓰이지 않습니다.
+                모델은 머리의 「AI 모델」 에서 부서별로 고르세요.
                 {' '}<button type="button" className="pem-link"
                   onClick={() => setForm(f => ({ ...f, preferred_model: '' }))}>이 설정 지우기</button>
               </div>
@@ -558,7 +576,7 @@ function PersonaEditModal({ agent, onClose }: { agent: AgentDetail; onClose: (up
    불렀다 — 이름은 장식이고 말은 부서로 갔다. 서버는 애초에 부서
    단위로만 지시를 받는다. 그래서 지시 입력칸을 **부서 카드 안**으로
    옮겼다. 할 수 없는 일을 할 수 있는 것처럼 보이지 않게. */
-export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpenProjects, onAgentsChanged }: Props) {
+export default function AgentManageTab({ agents, cycleStatus, onOpenProjects, onAgentsChanged }: Props) {
   const [feed, setFeed] = useState<FeedEvent[]>([]);
   const [dialogue, setDialogue] = useState<DialogueEntry[]>([]);
   const [stats, setStats] = useState<SystemStats | null>(null);
@@ -584,10 +602,8 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
   const [panel, setPanel] = useState<'chat' | 'feed'>('chat');
   /** 성능 게이지. 평소엔 접어 둔다 — 경고는 접혀 있어도 보인다. */
   const [showPerf, setShowPerf] = useState(false);
-  /** 부서 카드 안의 지시 입력. */
-  const [deptMsg, setDeptMsg] = useState('');
-  /** 오케스트레이터 명령줄(사무실 하단). */
-  const [cmdInput, setCmdInput] = useState('');
+  /** 프로젝트 목록 — 대화 패널은 **지금 돌고 있는 일**만 보인다(12-10, A안). */
+  const [projs, setProjs] = useState<ProjectRow[] | null>(null);
 
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -602,6 +618,13 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
       .catch(() => setOffline(true));
     load();
     const t = pollInterval(load, 4000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const load = () => api.listProjects().then(r => { if (r?.projects) setProjs(r.projects); });
+    void load();
+    const t = pollInterval(load, 8000);
     return () => clearInterval(t);
   }, []);
 
@@ -632,10 +655,6 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
     if (el && panel === 'chat') el.scrollTop = el.scrollHeight;
   }, [dialogue.length, panel]);
 
-  // 부서를 바꾸면 쓰던 지시문은 버린다 — 연구실에 쓰던 말이 금융부로
-  // 따라가면 엉뚱한 곳에 전송된다.
-  useEffect(() => { setDeptMsg(''); }, [pickedDept]);
-
   const openPersona = async (agentId: string) => {
     try {
       const r = await fetch(`/api/agents/${agentId}`);
@@ -662,10 +681,22 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
     return a?.character_name ?? s;
   };
 
-  /** 고른 부서만. 주고받은 쪽 어느 하나라도 걸리면 보인다. */
+  /** 지금 돌고 있는 프로젝트. 결재·멈춤을 기다리는 것은 사장님 차례라 프로젝트 탭에 있다.
+   *  전에는 전 프로젝트 80마디를 띄워 프로젝트 상세의 대화와 같은 것을 두 곳에서 보였다(I2). */
+  const liveIds = new Set((projs ?? [])
+    .filter(p => p.status === 'intake' || p.status === 'planning' || p.status === 'running')
+    .map(p => p.id));
+  const lastProj = [...(projs ?? [])]
+    .sort((a, b) => (b.updated_at ?? b.created_at ?? 0) - (a.updated_at ?? a.created_at ?? 0))[0];
+  const openProject = (id: string) => {
+    onOpenProjects?.();
+    setTimeout(() => window.dispatchEvent(new CustomEvent('mt:open-project', { detail: id })), 120);
+  };
+  /** 돌고 있는 일의 말만, 고른 부서만. 주고받은 쪽 어느 하나라도 걸리면 보인다. */
+  const liveDialogue = dialogue.filter(d => d.project_id && liveIds.has(d.project_id));
   const shownDialogue = pickedDept
-    ? dialogue.filter(d => d.from_dept === pickedDept || d.to_dept === pickedDept)
-    : dialogue;
+    ? liveDialogue.filter(d => d.from_dept === pickedDept || d.to_dept === pickedDept)
+    : liveDialogue;
   const workFeed = feed.filter(e => !isSystemEvent(e));
   const sysFeed = feed.filter(isSystemEvent);
   const shownFeed = pickedDept
@@ -680,18 +711,6 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
         ?.querySelector(`[data-dept="${deptId}"]`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 60);
     }
-  };
-
-  const sendDeptMsg = () => {
-    if (!pickedDept || !deptMsg.trim()) return;
-    onDeptChat(pickedDept, deptMsg.trim());
-    setDeptMsg('');
-  };
-
-  const sendCmd = () => {
-    if (!cmdInput.trim()) return;
-    onDeptChat('orchestration_dept', cmdInput.trim());
-    setCmdInput('');
   };
 
   const agentGaugeValue = agents.length > 0 ? Math.round(activeCount / agents.length * 100) : 0;
@@ -752,7 +771,7 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
           )}
           {diskAlarm && (
             <button className="am-badge am-badge-warn" onClick={() => setShowPerf(true)}
-                    title="클러스터 성능 펼치기">
+                    title="이 PC 상태 펼치기">
               디스크 {diskAlarm}
             </button>
           )}
@@ -848,22 +867,9 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
               </div>
             </div>
 
-            {/* 오케스트레이터 명령줄.
-
-                전에는 "모든 에이전트에게 명령 전송..." 이라고 적혀 있었다.
-                실제로는 `onDeptChat('orchestration_dept', …)` 한 곳으로만
-                간다 — 받는 사람을 틀리게 적어 둔 입력칸이었다. */}
-            <div className="ov-terminal-bar">
-              <span className="ov-terminal-prompt">&gt;</span>
-              <input
-                className="ov-terminal-input"
-                value={cmdInput}
-                onChange={e => setCmdInput(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && !e.shiftKey && sendCmd()}
-                placeholder="오케스트레이터에게 지시… (엔터로 전송, 대화창이 열립니다)"
-              />
-              <div className="ov-terminal-cursor" />
-            </div>
+            {/* 전에는 여기 「오케스트레이터에게 지시…」 명령줄이 있었다. 보보에게 보내져
+                프로젝트(검토·근거 대조·결재)를 거치지 않았다. 입구는 「＋ 새 프로젝트」
+                하나로 모았다(12-10, ux-review I3 A안). */}
           </div>
         </section>
 
@@ -998,28 +1004,20 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
                     )}
                   </div>
 
-                  {/* 이 부서에 지시.
-
-                      사무실의 「이 에이전트에게 직접 지시」 를 여기로 옮겼다.
-                      그쪽은 사람 이름을 띄워 놓고 실제로는 그 사람의 **부서**
-                      로 보냈다. 서버가 부서 단위로만 받으므로, 받는 단위를
-                      화면에도 그대로 적는다. */}
-                  <div className="am-card-say">
-                    <input
-                      className="am-say-input"
-                      value={deptMsg}
-                      onChange={e => setDeptMsg(e.target.value)}
-                      onKeyDown={e => e.key === 'Enter' && !e.shiftKey && sendDeptMsg()}
-                      placeholder={`${deptName(deptId)}에 지시…`}
-                    />
-                    <button className="am-say-send" onClick={sendDeptMsg}
-                            disabled={!deptMsg.trim()} style={{ background: color }}>
-                      전송
-                    </button>
-                  </div>
-                  <div className="am-card-hint">
-                    전송하면 대화창이 열립니다 — 보보가 그 부서로 넘깁니다.
-                  </div>
+                  {/* 이 부서에 맡기기(12-10, A안). 전에는 입력칸에 쓴 말이 보보에게
+                      가서 프로젝트를 거치지 않았다. 이제 「＋ 새 프로젝트」 와 **같은 창**을
+                      이 부서를 골라 둔 채 연다 — 계획의 산출물이 모두 이 부서로 간다. */}
+                  {!info?.system && (
+                    <>
+                      <button className="am-give-btn" style={{ background: color }}
+                              onClick={() => openDelegate({ dept: deptId })}>
+                        <Icon name="send" size={14} /> 이 부서에 맡기기
+                      </button>
+                      <div className="am-card-hint">
+                        프로젝트로 맡깁니다 — 계획이 서면 결재함에 착수 승인이 올라옵니다.
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -1043,9 +1041,6 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
               운영 피드
             </button>
           </div>
-          <button className="am-talk-go" onClick={() => onOpenProjects?.()}>
-            프로젝트에서 일 시키기 →
-          </button>
         </div>
 
         {/* 무엇을 걸러 보고 있는지 **화면에 적는다.** 걸러 놓은 것을 잊으면
@@ -1057,33 +1052,29 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
           </div>
         )}
 
-        {/* 조용하면 조용하다고 말한다.
+        {/* 조용하면 조용하다고 한 줄로 말한다(12-10, A안). 지난 대화는 프로젝트 상세에
+            있다 — 여기에 다시 띄우면 지난 기록이 방금 일처럼 읽힌다. */}
+        {panel === 'chat' && projs !== null && liveIds.size === 0 && (
+          <div className="am-quiet">
+            지금 조용합니다
+            {lastProj && (
+              <>
+                {' · '}마지막 일:{' '}
+                <button className="am-filter-clear" onClick={() => openProject(lastProj.id)}>
+                  {lastProj.title} ({new Date(((lastProj.updated_at ?? lastProj.created_at) || 0) * 1000)
+                    .toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}) →
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
-            전에는 닷새 전 대화를 띄워 놓고 그 아래에 "새 데이터 스트림
-            대기 중..." 이라고 적었다. 지난 기록이 방금 일처럼 읽힌다.
-            스크롤 **밖에** 둔다 — 안에 넣으면 맨 아래로 밀려 안 보인다. */}
-        {panel === 'chat' && (() => {
-          const last = shownDialogue[shownDialogue.length - 1];
-          if (!last?.at) return null;
-          const ms = last.at > 1e12 ? last.at : last.at * 1000;
-          if ((Date.now() - ms) / 60000 < 60) return null;
-          const when = new Date(ms).toLocaleString('ko-KR',
-            { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-          return (
-            <div className="ov-stale-note">
-              지난 기록입니다 — 프로젝트 대화의 마지막 활동은 {when}입니다.
-              {' '}프로젝트 밖에서 부서에 맡긴 일·실험은{' '}
-              <button className="am-filter-clear" onClick={() => setPanel('feed')}>운영 피드</button>에 있습니다.
-            </div>
-          );
-        })()}
-
-        {panel === 'chat' && (
+        {panel === 'chat' && liveIds.size > 0 && (
           <div className="am-talk-body ov-chat" ref={chatScrollRef}>
             <AgentChat entries={shownDialogue} showProject
               emptyText={pickedDept
                 ? `${deptName(pickedDept)}가 주고받은 말이 아직 없습니다.`
-                : '프로젝트가 돌면 에이전트끼리 주고받는 말이 여기 쌓입니다 — 제출 · 검토 · 반려 · 인계.'} />
+                : '일이 막 시작됐습니다 — 에이전트끼리 주고받는 말이 곧 여기 쌓입니다(제출 · 검토 · 반려 · 인계).'} />
           </div>
         )}
 
@@ -1136,14 +1127,14 @@ export default function AgentManageTab({ agents, cycleStatus, onDeptChat, onOpen
         )}
       </section>
 
-      {/* ══ 클러스터 성능 — 평소엔 접어 둔다 ══
+      {/* ══ 이 PC 상태(옛 「클러스터 성능」 — PC 한 대에 클러스터라는 말이 맞지 않아 12-10 바꿈) — 평소엔 접어 둔다 ══
 
           숫자 다섯 줄이 늘 펼쳐져 있을 이유가 없다. 다만 **경고는
           접혀 있어도 나온다** — 디스크가 차면 일이 멈추니까. */}
       <section className="am-perf-sec">
         <button className="am-perf-toggle" onClick={() => setShowPerf(v => !v)}
                 aria-expanded={showPerf}>
-          <span>클러스터 성능</span>
+          <span>이 PC 상태</span>
           <span className="am-perf-peek">
             {stats
               ? `CPU ${Math.round(stats.cpu_percent)}%, 메모리 ${Math.round(stats.mem_percent)}%${tightDisk?.percent != null ? `, 디스크 ${Math.round(tightDisk.percent)}%` : ''}${stats.gpu?.temp_c != null ? `, GPU ${Math.round(stats.gpu.temp_c)}°C` : ''}`

@@ -160,6 +160,15 @@ export interface KbAddResult {
 }
 export interface KbExamples { total: number; added: number }
 
+/** 링크 위키화(12-11, kb_link). 링크마다 진행 단계와 결과. */
+export type KbLinkStage = 'queued' | 'reading' | 'writing' | 'finished';
+export type KbLinkStatus = '' | 'done' | 'exists' | 'unreadable' | 'waiting' | 'failed' | 'duplicate';
+export interface KbLinkItem {
+  url: string; kind?: string; status: KbLinkStatus; stage: KbLinkStage;
+  path?: string; title?: string; summary: string[]; unverified: string[]; unread: string[]; reason?: string;
+}
+export interface KbLinkJob { id: string; created: number; finished: number | null; model?: string; items: KbLinkItem[] }
+
 export type KbOrigin ='node' | 'reference' | 'experience' | 'injected' | 'unknown';
 
 export interface KbFile {
@@ -420,15 +429,34 @@ export interface ProviderRow {
   why: string;
   /** API 키로 쓰는 프로바이더면 .env 의 키 이름 */
   key?: string;
-  models: { id: string; label: string; available: boolean; why?: string; context?: number | null }[];
+  models: { id: string; label: string; available: boolean; why?: string; context?: number | null;
+            /** 로컬 모델이 대화에 맞지 않는 점(12-10, ollama_fit) — 8k 미만·GPU 보다 큼 */ warn?: string[] }[];
   plan?: { enabled: boolean; daily: number; used: number };
 }
+/** 저장된 선택 가운데 못 쓰는 것. reason 'hidden' = 이 판에서 뺀 공급자(Claude 플랜, 12-11) — 호출은 멈춘다.
+ *  where: 'bobo'·'default' 또는 부서 id. */
+export interface MissingModel {
+  where: string; label: string; provider: string; model: string; reason?: 'hidden'; why?: string;
+}
+
+/** 보보 대화 응답. 실패면 error(한국어 한 줄)·code·actions, 넘겨 답했으면 fallback·notice(12-10 런타임 1단계). */
+export interface AssistantReply {
+  message?: AssistantMessage | string; session_id?: string; model?: string;
+  error?: string; hint?: string; detail?: string;
+  code?: 'model_blocked'; actions?: ('retry' | 'other_model' | 'kb_links')[];
+  /** 기본 보보가 링크를 받았을 때: 위키에 넣을 링크들([넣기] 버튼, 12-11). */
+  links?: string[];
+  fallback?: string; notice?: string; gateway_down?: boolean;
+}
+
 export interface ProvidersState {
   providers: ProviderRow[];
   default: ModelChoice | null;
   dept: Record<string, ModelChoice | null>;
   bobo?: ModelChoice | null;
   bobo_ok?: string[];
+  /** 저장된 보보·전체 기본 모델 가운데 공급자 목록에서 사라진 것(12-10). 호출은 자동으로 간다. */
+  missing?: MissingModel[];
   chatgpt: { connected: boolean; email?: string; plan_ok?: boolean; pending?: boolean; error?: string; usage_url?: string };
   calls: { calls: number; models: {
     provider: string; model: string; calls: number; failed: number; avg_secs: number;
@@ -694,6 +722,13 @@ export const api = {
     safeJson<KbAddResult>(fetch(`${API_BASE}/knowledge/add`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     })).then(r => r ?? { ok: false, error: '서버 응답이 없습니다' }),
+  /* 링크 → 읽기·요약·위키 문서(백그라운드). 작업 번호를 받고 kbLinkJob 으로 상태를 읽는다. */
+  kbLinksStart: (payload: { text?: string; urls?: string[] }) =>
+    safeJson<KbLinkJob & { ok: boolean; error?: string }>(fetch(`${API_BASE}/knowledge/links`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    })).then(r => r ?? { ok: false, error: '서버 응답이 없습니다', id: '', created: 0, finished: null, items: [] }),
+  kbLinkJob: (id: string) => safeJson<KbLinkJob>(fetch(`${API_BASE}/knowledge/links/${encodeURIComponent(id)}`)),
+  kbLinkJobs: () => safeJson<{ jobs: KbLinkJob[] }>(fetch(`${API_BASE}/knowledge/links`)),
   /* 예제 자료: 설치판의 docs/examples → 위키 raw/articles/example-*.md */
   knowledgeExamples: () => safeJson<KbExamples>(fetch(`${API_BASE}/knowledge/examples`)),
   knowledgeExamplesSet: (action: 'add' | 'remove') =>
@@ -774,7 +809,8 @@ export const api = {
     ),
   /** 보보가 살아 있나. 게이트웨이가 꺼져 있으면 여기서 먼저 드러난다. */
   assistantHealth: () =>
-    safeJson<{ ok: boolean; status?: string; error?: string; hint?: string; lite?: boolean; model?: string }>(
+    safeJson<{ ok: boolean; status?: string; error?: string; hint?: string; lite?: boolean; model?: string;
+               gateway_down?: boolean; notice?: string; model_missing?: MissingModel[] }>(
       fetch(`${API_BASE}/assistant/health`)
     ),
   /** 세션 목록 — 디스코드에서 한 대화도 여기 보인다.
@@ -838,15 +874,30 @@ export const api = {
    *  채팅 경로에는 서버 쪽 중단 API 가 없어서(`/v1/runs/{id}/stop` 은 다른
    *  경로용이다), 보보는 하던 생각을 끝까지 하고 그 답은 세션 기록에
    *  남는다. 화면이 그것을 "답" 으로 보여 주지 않을 뿐이다. */
-  assistantChat: (sid: string, message: string, signal?: AbortSignal) =>
+  /** 답을 기다리는 동안의 진행(기본 보보만 — Hermes 면 active:false). 0.5초마다 읽는다(12-10). */
+  assistantLive: (sid: string) =>
+    safeJson<{ active: boolean; stage?: 'kb' | 'load' | 'read' | 'write'; label?: string;
+               sec?: number; first?: number | null; text?: string; model?: string;
+               /** Hermes 면 게이트웨이 로그에서 읽은 단계(재시도·넘김·도구) */
+               hermes?: boolean; steps?: string[]; retries?: number }>(
+      fetch(`${API_BASE}/assistant/sessions/${encodeURIComponent(sid)}/live`)),
+  assistantChat: (sid: string, message: string, signal?: AbortSignal, autoOnce = false) =>
     // message 는 **객체**다 — {role, content}. 문자열로 적어 뒀다가
     // React 가 "Objects are not valid as a React child" 로 죽었다.
-    safeJson<{ message?: AssistantMessage | string; session_id?: string;
-               error?: string; hint?: string }>(
+    // autoOnce: [다른 모델로] — 이번 한 번 고른 모델을 건너뛰고 자동으로.
+    safeJson<AssistantReply>(
       fetch(`${API_BASE}/assistant/sessions/${encodeURIComponent(sid)}/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify(autoOnce ? { message, auto_once: true } : { message }),
         signal,
+      })
+    ),
+  /** Hermes 가 오래 걸릴 때 [기본 보보로 답 받기] — 같은 질문을 기본 보보가 받는다(12-10). */
+  assistantLiteOnce: (sid: string, message: string) =>
+    safeJson<AssistantReply>(
+      fetch(`${API_BASE}/assistant/lite_once`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sid, message }),
       })
     ),
   /** 대화창 첨부. 파일을 이 PC 의 `workspace/uploads/` 에 두고 경로를 받는다.
@@ -971,11 +1022,12 @@ export const api = {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),
       })),
-  createProject: (idea: string, choice: ModelChoice | null = null, kind: 'nodata' | null = null) =>
+  createProject: (idea: string, choice: ModelChoice | null = null, kind: 'nodata' | null = null,
+                  dept: string | null = null) =>
     safeJson<{ ok: boolean; project: ProjectRow; error?: string }>(
       fetch(`${API_BASE}/projects`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(kind ? { idea, choice, kind } : { idea, choice }),
+        body: JSON.stringify({ idea, choice, ...(kind ? { kind } : {}), ...(dept ? { dept } : {}) }),
       })
     ),
   /** approve = 착수 승인, resume = 정지 해제, cancel = 접기 */

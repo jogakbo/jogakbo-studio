@@ -37,11 +37,15 @@ _ABSENT = re.compile(r"조회 범위|자료가 없|근거가 없|확인되지 �
 LOOSE_DEPTS = ("content_dept", "dev_dept")
 
 
-def _loose(dept: str) -> bool:
+def loose(dept: str) -> bool:
+    """이 부서가 느슨한 검사(출처 없는 문장·따옴표를 경고로만)인가 — 부서 정본의 checks 값."""
     try:
         return departments.loose_checks(dept)
     except Exception:  # noqa: BLE001 — 부서 폴더를 못 읽어도 검사는 돈다
         return dept in LOOSE_DEPTS
+
+
+_loose = loose
 UNCITED_MAX = 0.35
 
 
@@ -106,9 +110,11 @@ def is_absent(body: str) -> bool:
     return bool(none) and len(none) >= 1.5 * len(rest)
 
 
-def run(body: str, cards: list[dict], allowed: str = "", dept: str = "", topic: str = "") -> list[dict]:
+def run(body: str, cards: list[dict], allowed: str = "", dept: str = "", topic: str = "",
+        loose_override: bool | None = None) -> list[dict]:
     """문제 목록. allowed = 자료 밖이지만 써도 되는 글(요구사항·사장님 지시·앞 산출물).
-    topic = 이 산출물의 제목과 요구."""
+    topic = 이 산출물의 제목과 요구. loose_override = 부서와 상관없이 느슨하게(「자료 불필요」 일)."""
+    lz = loose(dept) if loose_override is None else bool(loose_override)
     body = (body or "").split(f"\n{evidence.LEGEND}\n")[0]
     src = "\n".join(f"{c['title']} {c['ref']} {c['text']}" for c in cards) + "\n" + allowed
     low, squeezed, ids = src.lower(), norm(src), {c["id"] for c in cards}
@@ -140,7 +146,7 @@ def run(body: str, cards: list[dict], allowed: str = "", dept: str = "", topic: 
         for w in _WIKI.findall(line):
             if w.lower() not in low:
                 add("error", "path", w, "조회한 자료에 없는 위키 문서", line)
-    unknown = [] if _loose(dept) else missing_names(topic, cards)
+    unknown = [] if lz else missing_names(topic, cards)
     for line in blocks(body):
         for t in unknown:
             if t.lower() in line.lower() and _is_claim(line) and not _NONE.search(line):
@@ -149,13 +155,13 @@ def run(body: str, cards: list[dict], allowed: str = "", dept: str = "", topic: 
             for q in _QUOTE.findall(line):
                 if norm(q) and norm(q) not in squeezed:
                     # 대본의 대사와 코드의 문자열은 인용이 아니다
-                    add("warn" if _loose(dept) else "error", "quote", q, "원문에 없는 문장을 따옴표로 인용", line)
+                    add("warn" if lz else "error", "quote", q, "원문에 없는 문장을 따옴표로 인용", line)
 
     if cards:
         claims = [x for x in blocks(body) if _is_claim(x)]
         bare = [x for x in claims if not evidence.MARK.search(x)]
         if claims and len(bare) / len(claims) > UNCITED_MAX and len(bare) >= 3:
-            level = "warn" if _loose(dept) else "error"
+            level = "warn" if lz else "error"
             for x in bare[:8]:
                 add(level, "uncited", x.strip()[:80], "근거 번호가 없는 주장", x)
         ai = {c["id"] for c in cards if c["kind"] == "ai"}

@@ -141,6 +141,19 @@ class DeptTest(unittest.TestCase):
         self.assertTrue((departments.DIR / "research_dept" / "agents" / "a.json").is_file())
         self.assertEqual(trash.load(), [])
 
+    def test_restore_keeps_limit(self):
+        """없애고 새로 만들어 한도를 채운 뒤에는 되살리지 못한다 — 휴지통 항목은 남는다(12-10)."""
+        moved, _ = trash.move([{"kind": "department", "id": "research_dept"}], "시험")
+        for i in range(departments.MAX_DEPTS):
+            _, err = departments.create({"name": f"새팀{i}"})
+            self.assertEqual(err, "")
+        done, fails = trash.restore([moved[0]["id"]])
+        self.assertEqual(done, [])
+        self.assertEqual(len(fails), 1)
+        self.assertIn(str(departments.MAX_DEPTS), fails[0])
+        self.assertFalse(departments.exists("research_dept"))
+        self.assertEqual(len(trash.load()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

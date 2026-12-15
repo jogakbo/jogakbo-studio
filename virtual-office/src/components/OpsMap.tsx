@@ -99,7 +99,7 @@ export default function OpsMap({ agents, taskSummary, selectedDept, onSelectDept
             className={`ops-node ${sel ? 'selected' : ''} ${pulse ? 'pulsing' : ''} ${isOrch ? 'orch' : ''}`}
             style={{ left: `${pos(d.id).x * 100}%`, top: `${pos(d.id).y * 100}%` }}
             onClick={() => onSelectDept(d.id)}
-            title={`${d.label}에 지시 — 에이전트 ${cnt}명`}
+            title={`${d.label} — 에이전트 ${cnt}명`}
           >
             <span className="ops-node-icon">{d.icon}</span>
             <span className="ops-node-label">{d.label}</span>

@@ -140,6 +140,66 @@ KIND_CASES: list[tuple[str, str, tuple[str, ...], str]] = [
 ]
 
 
+# ── 한국어 설명 → 영어 제목 논문(12-10) ─────────────────────────────────
+#
+# 이름은 대지 않고 **하는 일만** 한국어로 묻는다. 보보 실측(bobo-kb-usage-probe-
+# 20261209)에서 "관찰을 가리는 GRPO 변형" 이 VeilGRPO 를 못 집었다. 원인 둘:
+# ① 어휘가 질의 속 개념어로 개념 노트를 7~22점에 앉혀 임베딩 정답(≈2점)이 5위
+# 밖으로 밀림 → knowledge_base.EMBED_STRONG/GAP ② 요약 없는 자료 941건이 영어
+# 제목만 임베딩됨 → 위키 build_graphrag 의 abstract. 앞 10건은 기준값을 고를 때
+# 쓴 것, 뒤 10건은 고른 뒤 처음 돌린 것(무작위 논문). 위 30건과 섞지 않는다.
+# 12-10 측정: 고치기 전 hit@3 4/20 → 승격만 13/20 → 승격+초록 14/20.
+CROSS_CASES: list[tuple[str, tuple[str, ...], str]] = [
+    # 진실성 시험 1단계(research/truthful-stage1-20261210.md §3)에서 검색이 놓친 두 문항 원문.
+    # A06: 'Pro' 가 backpropagation 등 앞머리에 걸려 6위 → 짧은 영문 낱말 경계 + 한글 별칭(1위).
+    # D01: 후보 30건 밖 → VeilGRPO 한글 별칭(3위).
+    ("허깅페이스 하네스 어댑터 글에서 Hermes Agent 어댑터가 SWE-bench Pro 에서 몇 문항을 풀었어?",
+     ("harness-adapters-for-all-2026",), "진실성 A06"),
+    ("관찰을 가리면서 학습하는 GRPO 변형 논문이 위키에 있어?",
+     ("veilgrpo-observation-masked-grpo-for-robust-multi-turn-llm-agents",), "진실성 D01"),
+    ("관찰을 가리는 GRPO 변형", ("veilgrpo-observation-masked-grpo-for-robust-multi-turn-llm-agents",), "보보 실측"),
+    ("도구 관측을 무작위로 가려서 다중 턴 에이전트를 강하게 만드는 강화학습 논문",
+     ("veilgrpo-observation-masked-grpo-for-robust-multi-turn-llm-agents",), ""),
+    ("활성화 크기를 보고 중요한 가중치를 보호하는 4비트 양자화",
+     ("awq-activation-aware-weight-quantization-for-llm-compression-and-acceleration",), "trap: '양자화' 개념 노트"),
+    ("언어 모델의 거절 행동이 잔차 스트림의 한 방향으로 결정된다는 연구",
+     ("refusal-in-language-models-is-mediated-by-a-single-direction",), ""),
+    ("턴별 보상을 준수·적응·진전 세 갈래로 나누는 크레딧 할당",
+     ("procap-decomposing-credit-assignment-for-long-horizon-agentic-reinforcement-lear",), ""),
+    ("검색 에이전트의 강화학습 성능 향상이 어느 역할에서 오는지 나눠 본 논문",
+     ("co-graft-attributing-reinforcement-learning-gains-in-search-agents-via-role-leve",), "trap: '강화학습'"),
+    ("확산 언어 모델의 연속시간 샘플링을 추측 실행으로 빠르게 하는 방법",
+     ("specctmc-exact-speculative-simulation-of-diffusion-language-model-continuous-tim",), "요약 없음"),
+    ("자율주행 멀티모달 강화학습 정책을 센서 시간 어긋남 공격으로 평가",
+     ("sta-a-split-temporal-adversary-method-for-evaluating-robustness-of-multimodal-rl",), "요약 없음"),
+    ("뇌파로 본 이미지를 알아맞히는 제로샷 시각 복호화",
+     ("what-does-the-brain-see-multiview-neural-representations-to-demystify-the-brain-",), "요약 없음"),
+    ("로봇 모방학습에서 시연 영상을 압축해 문맥에 더 많이 넣는 방법",
+     ("jedi-joint-embedding-demonstration-compression-for-in-context-imitation-learning",), "요약 없음"),
+    # ── 여기부터 기준값을 고른 뒤 처음 돌린 것 ──
+    ("도로 장면을 열린 어휘로 분할하는 세그멘테이션 논문",
+     ("r-3--seg-relate-refine-and-retrospect-for-open-vocabulary-road-scene-segmentatio",), "held-out"),
+    ("로컬 모델에서 가중치 비트 수를 줄이는 것과 보기 순서를 섞어 평균내는 것 중 어디에 추론 예산을 쓸까",
+     ("bits-or-permutations-spending-a-fixed-inference-budget-on-weight-precision-or-on",), "held-out"),
+    ("로봇 장기 작업 계획에서 계획 오류를 고쳐 가며 장면 그래프를 만드는 방법",
+     ("scope-scene-graph-construction-optimized-by-plan-error-correction-for-robot-long",), "held-out"),
+    ("층마다 붙는 임베딩을 층을 가로질러 벡터 양자화해서 극단적으로 압축",
+     ("extreme-compression-of-per-layer-embeddings-via-cross-layer-latent-vector-quanti",), "held-out"),
+    ("언어 모델 학습 데이터 기여도 측정 방법의 설계 공간을 정리한 연구",
+     ("elucidating-the-design-space-of-lm-data-attribution",), "held-out"),
+    ("실제 주행 데이터를 시뮬레이터로 옮긴 종단간 자율주행 폐루프 벤치마크",
+     ("drivee2e-closed-loop-benchmark-for-end-to-end-autonomous-driving-through-real-to",), "held-out"),
+    ("교과서 구조를 살려 수학 증명 감독 데이터를 늘리는 방법",
+     ("scaling-mathematical-proof-supervision-from-structured-textbooks",), "held-out"),
+    ("사람과 AI 대화에서 사용자 불만족을 찾아내는 연구",
+     ("beyond-fluent-responses-finding-user-dissatisfaction-in-human-ai-interactions",), "held-out"),
+    ("시험 시점 회귀로 시퀀스 압축을 다시 생각한 논문",
+     ("rethinking-sequence-compression-with-test-time-regression",), "held-out"),
+    ("이미지 기반 시각언어모델 답변에서 글자 단위로 환각 구간을 찾는 공유과제 시스템",
+     ("sckwoky-at-shroom-visions-character-level-hallucination-span-detection-in-image-",), "held-out"),
+]
+
+
 def run_kind(query: str, kind: str, gold: tuple[str, ...], limit: int = 8):
     import kb_api
     t0 = time.perf_counter()
@@ -239,6 +299,18 @@ def main() -> int:
               f"   hit@3 {sum(1 for r in kind_rs if 1 <= r <= 3)/m*100:5.1f}%"
               f"   MRR {sum((1.0/r) if r else 0.0 for r in kind_rs)/m:.3f}"
               f"   순도 {m - len(impure)}/{m}")
+    # 한국어 설명 → 영어 제목 집단 — 이것도 위 30건과 따로 잰다
+    cross_rs: list[int] = []
+    if not a.only:
+        for q, gold, note in CROSS_CASES:
+            r, slugs, _dt = run_one(q, gold)
+            cross_rs.append(r)
+            if not r:
+                misses.append((f"[한→영] {q}", gold, slugs[:3]))
+        m = len(cross_rs)
+        print(f"  한→영 설명 {m:2d}건 hit@1 {sum(1 for r in cross_rs if r == 1)/m*100:5.1f}%"
+              f"   hit@3 {sum(1 for r in cross_rs if 1 <= r <= 3)/m*100:5.1f}%"
+              f"   MRR {sum((1.0/r) if r else 0.0 for r in cross_rs)/m:.3f}")
     print("  " + "-" * 60)
     print(f"  전체   {n:2d}건   hit@1 {hit1*100:5.1f}%   hit@3 {hit3*100:5.1f}%"
           f"   MRR {mrr:.3f}   질의당 {sum(times)/n*1000:.0f} ms")
@@ -260,6 +332,13 @@ def main() -> int:
             "n": _m,
             "hit3": round(sum(1 for r in _rs if 1 <= r <= 3) / _m, 4),
             "mrr": round(sum((1.0 / r) if r else 0.0 for r in _rs) / _m, 4),
+        }
+    if cross_rs:
+        _m = len(cross_rs)
+        score["한→영 설명"] = {
+            "n": _m,
+            "hit3": round(sum(1 for r in cross_rs if 1 <= r <= 3) / _m, 4),
+            "mrr": round(sum((1.0 / r) if r else 0.0 for r in cross_rs) / _m, 4),
         }
     if kind_rs:
         _m = len(kind_rs)
@@ -327,6 +406,16 @@ def main() -> int:
                 worse.append(f"종류 필터 hit@3 {_b['hit3']*100:.1f}% → {_h3*100:.1f}%")
             if _mr < _b["mrr"] - 0.005:
                 worse.append(f"종류 필터 MRR {_b['mrr']:.3f} → {_mr:.3f}")
+        _b = base.get("한→영 설명")
+        if _b and cross_rs:
+            _m = len(cross_rs)
+            _h3 = sum(1 for r in cross_rs if 1 <= r <= 3) / _m
+            _mr = sum((1.0 / r) if r else 0.0 for r in cross_rs) / _m
+            print(f"          한→영 설명 {_b['n']}건 hit@3 {_b['hit3']*100:.1f}% · MRR {_b['mrr']:.3f}")
+            if _h3 < _b["hit3"] - _TOL:
+                worse.append(f"한→영 설명 hit@3 {_b['hit3']*100:.1f}% → {_h3*100:.1f}%")
+            if _mr < _b["mrr"] - 0.005:
+                worse.append(f"한→영 설명 MRR {_b['mrr']:.3f} → {_mr:.3f}")
         if impure:
             # 종류를 걸었는데 다른 종류가 섞이면 필터가 고장 난 것이다 — 점수와 무관하게 실패
             worse.append(f"종류 필터에 다른 종류가 섞임 {len(impure)}건")

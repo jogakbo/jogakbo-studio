@@ -116,6 +116,7 @@ export default function ApprovalBox({ open: boxOpen, onToggle, focusId,
                                       onFocused, onOpenProjects }: Props) {
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [rows, setRows] = useState<ApprovalRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState('');
@@ -177,7 +178,7 @@ export default function ApprovalBox({ open: boxOpen, onToggle, focusId,
       api.storeList<ApprovalRow>('approvals'),
       api.listProjects(),
     ]);
-    if (a?.items) setRows(a.items);
+    if (a?.items) { setRows(a.items); setLoaded(true); }
     if (p?.projects) setProjects(p.projects);
   }, []);
 
@@ -189,6 +190,18 @@ export default function ApprovalBox({ open: boxOpen, onToggle, focusId,
   }, [load]);
 
   const pending = rows.filter(r => (r.status ?? 'pending') === 'pending');
+
+  /* 비었으면 접고, 새 건이 오면 편다(12-10, 화면 검토 I6). 결재함이 비어도 「최근 처리」
+     다섯 줄이 늘 펼쳐져 프로젝트 목록이 첫 화면 아래로 밀렸다. 사람이 직접 접고 편 뒤에는
+     건드리지 않는다 — 비었다/찼다가 바뀔 때만 한 번씩 맞춘다. */
+  const lastEmpty = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const empty = pending.length === 0;
+    if (lastEmpty.current === empty) return;
+    lastEmpty.current = empty;
+    if (empty === boxOpen) onToggle();
+  }, [loaded, pending.length, boxOpen, onToggle]);
 
   // 최근에 처리된 것 — 누가 결정했는지와 함께.
   //

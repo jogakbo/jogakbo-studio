@@ -434,6 +434,20 @@ def _experience_nodes() -> dict[str, dict]:
     return out
 
 
+# ── 짧은 영문 낱말은 낱말 경계로만 맞춘다 (2026-12-10, 진실성 1단계 A06) ──────────
+# "SWE-bench Pro" 의 'pro' 가 backpropagation·probability·prompt-engineering 의 slug·제목
+# 앞머리·가운데에 부분 일치로 각 7.0점을 받아 정답(harness-adapters-for-all-2026)을 6위로
+# 밀었다. 세 글자 이하 영문·숫자 낱말은 앞뒤가 영문·숫자가 아닐 때만 맞은 것으로 본다.
+# 네 글자부터는 그대로 둔다 — 'grpo' 가 'veilgrpo' 에 맞는 것처럼 붙여 쓴 이름이 많다.
+_SHORT_ASCII = re.compile(r"^[a-z0-9]{1,3}$")
+
+
+def _hit(t: str, hay: str) -> bool:
+    if _SHORT_ASCII.match(t):
+        return re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", hay) is not None
+    return t in hay
+
+
 def _score_meta(terms: list[str], slug: str, meta: dict, query: str = "") -> float:
     """slug·제목·태그 매칭 점수. 그래프 노드와 축적본에 같은 자를 댄다.
 
@@ -459,11 +473,11 @@ def _score_meta(terms: list[str], slug: str, meta: dict, query: str = "") -> flo
     t_dilute = min(1.0, 40.0 / max(len(title), 1))
     s = 0.0
     for t in terms:
-        if t in slug_l:
+        if _hit(t, slug_l):
             s += 3.0 * dilute
-        if t in title:
+        if _hit(t, title):
             s += 2.5 * t_dilute
-        if t in aliases:
+        if _hit(t, aliases):
             s += 2.5
         # ── 선언된 이름과 **정확히** 같은 경우 ────────────────────────
         #
@@ -481,7 +495,7 @@ def _score_meta(terms: list[str], slug: str, meta: dict, query: str = "") -> flo
             s += 4.0
         if t == slug_l:
             s += 4.0
-        if t in tags:
+        if _hit(t, tags):
             s += 1.5
 
     # ── 경험 노드는 큐레이션 노드와 **동급이 아니다** ────────────────────
@@ -692,7 +706,7 @@ def _informative(terms: list[str]) -> list[str]:
                + " ".join(str(x) for x in (meta.get("aliases") or [])) + " "
                + " ".join(str(x) for x in (meta.get("tags") or []))).lower()
         for t in terms:
-            if t in hay:
+            if _hit(t, hay):
                 df[t] += 1
     kept = [t for t in terms if df[t] <= limit]
     return kept or terms
@@ -824,7 +838,47 @@ def _seed_scores(query: str, *, max_seeds: int = 6) -> dict[str, float]:
     _LAST_EMBED_SEEDS.clear()
     _LAST_EMBED_SEEDS.update(set(out) - before)
     take(lex, cap, lexical=True)                             # 나머지는 어휘가
+    _promote_strong_embed(out, emb)
     return out
+
+
+# ── 뜻이 아주 가까운 임베딩 씨앗은 2등으로 올린다(2026-12-10) ─────────────
+#
+# 한국어로 **설명만** 하고 이름은 대지 않는 질의 — "관찰을 가리는 GRPO 변형",
+# "활성화 크기를 보고 중요한 가중치를 보호하는 4비트 양자화". 답은 영어 제목
+# 논문(VeilGRPO·AWQ)인데, 어휘는 질의 속 흔한 개념어(GRPO·강화학습·양자화)로
+# 개념 노트를 집고 그 점수가 7~22점이다. 임베딩은 정답을 **1등으로** 찾지만
+# 점수가 3.0×유사도 ≈ 2점이라 언제나 5등 밖이었다. 12-10 실측 10건 중 임베딩
+# 1위 7건이 최종 5위 이하, 3건은 10위 밖. 보보의 첨부(상위 3건)에는 한 번도
+# 못 들어갔다.
+#
+# 1등은 건드리지 않는다 — 저자가 선언한 이름이 맞은 것이 여전히 가장 강한
+# 증거다(이 파일 위쪽의 함정 질의들). 뜻이 **분명히** 가까운 것 하나만 그
+# 바로 아래에 앉힌다. 기준 0.55 는 실측에서 정답이 0.56~0.73 이었던 데서
+# 골랐다(MIN_SIM 0.35 는 "자리를 줄 만한가", 이것은 "순위를 올릴 만한가" 라
+# 더 높다). 유사도만으로는 무관한 1등을 못 거른다 — 아래 EMBED_GAP.
+# 측정: kb_eval.py 의 CROSS_CASES(한→영 설명 20건) hit@3 20% → 70%.
+EMBED_STRONG = float(os.environ.get("KB_EMBED_STRONG", "0.55"))
+# 유사도만으로는 부족하다. "온톨로지를 자동으로 만드는 논문과 그 상위 개념" 에
+# 무관한 자율주행 논문이 0.552 로 1등이었다 — 다만 2등과 0.002 차이였다.
+# 비슷비슷한 것 중 하나가 우연히 위에 선 것이지 "이것이다" 가 아니다.
+# 정답 6건은 2등과 0.040~0.186 벌어졌고, kb_eval 의 우연한 1등들은
+# 0.002~0.024 였다. 그 사이 0.03 으로 자른다.
+EMBED_GAP = float(os.environ.get("KB_EMBED_GAP", "0.03"))
+
+
+def _promote_strong_embed(out: dict[str, float],
+                          emb: list[tuple[str, float]]) -> None:
+    if len(out) < 2 or not emb:
+        return
+    slug, sim = emb[0]
+    runner = emb[1][1] if len(emb) > 1 else 0.0
+    if sim < EMBED_STRONG or sim - runner < EMBED_GAP or slug not in out:
+        return
+    top = max(out.values())
+    if out[slug] < top:
+        # 1등 바로 아래. 1등과 같은 점수면 정렬이 흔들리므로 조금 깎는다.
+        out[slug] = top * 0.99
 
 
 def _strip_front(text: str) -> str:

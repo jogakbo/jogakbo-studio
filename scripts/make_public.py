@@ -26,7 +26,7 @@ EXTRA = {"scripts/public/release.yml": ".github/workflows/release.yml",
          "scripts/public/install-test.yml": ".github/workflows/install-test.yml"}   # 12-09 빈 Windows 설치 시험
 
 PATTERNS = {
-    "API 키": r"(sk-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|xai-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
+    "API 키": r"((?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|xai-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
     "FreeLLMAPI 키": r"freellmapi-[A-Za-z0-9]{16,}",
     "텔레그램 봇 토큰": r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b",
     "개인 메일": r"[A-Za-z0-9._%+-]+@(gmail|naver|daum|kakao)\.(com|net)",

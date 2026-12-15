@@ -170,7 +170,9 @@ def _doc_text(slug: str, meta: dict) -> str:
     parts = [
         str(meta.get("title") or slug).replace("-", " "),
         " ".join(str(t) for t in (meta.get("tags") or [])),
-        str(meta.get("summary") or meta.get("desc") or "")[:600],
+        # abstract: 요약이 없는 자료의 초록 앞부분(위키 build_graphrag 가 계산, 12-10).
+        # 영어 제목만으로는 한국어 설명 질의가 닿지 않았다 — knowledge_base.EMBED_STRONG 주석.
+        str(meta.get("summary") or meta.get("desc") or meta.get("abstract") or "")[:600],
     ]
     return "\n".join(p for p in parts if p.strip())
 

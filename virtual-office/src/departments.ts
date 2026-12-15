@@ -116,8 +116,8 @@ async function call(method: string, path: string, body?: unknown): Promise<Res> 
 }
 
 export const deptApi = {
-  create: (b: { name: string; work: string; color: number }) => call('POST', '', b),
-  update: (id: string, b: Partial<Pick<DeptInfo, 'name' | 'work' | 'color' | 'tier' | 'order'>>) =>
+  create: (b: { name: string; work: string; color: number; checks?: 'strict' | 'loose' }) => call('POST', '', b),
+  update: (id: string, b: Partial<Pick<DeptInfo, 'name' | 'work' | 'color' | 'tier' | 'order' | 'checks'>>) =>
     call('PATCH', `/${encodeURIComponent(id)}`, b),
   remove: (id: string) => call('DELETE', `/${encodeURIComponent(id)}`),
   /** 에이전트를 다른 부서로. 총괄·일하는 중인 부서 팀원은 서버가 거절한다. */

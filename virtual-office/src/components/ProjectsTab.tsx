@@ -13,8 +13,9 @@
  *
  * 같은 일을 하는 입구가 셋이었다 — 여기, 메인 대화창 ＋ 메뉴의 「조각보에
  * 맡기기」, 디스코드의 `/맡기기`. 셋 다 같은 `POST /api/projects` 를 부른다.
- * 입구는 대화 쪽(⚡ 새 지시사항 → 맡기기 모드)으로 모으고, 이 화면은
- * **보고 고르는 곳**으로 둔다.
+ * 입구는 머리 「＋ 새 프로젝트」 하나(맡기기 창)로 모으고, 이 화면은
+ * **보고 고르는 곳**으로 둔다. 12-10 A안: 이 탭의 「새 지시사항」, 부서 카드의 지시칸,
+ * 사무실 아래 오케스트레이터 명령줄도 뺐다 — 셋 다 보보에게 가서 검토를 거치지 않았다.
  *
  * ## 칸반을 뺐고, 그 일을 필터가 한다
  *
@@ -284,7 +285,7 @@ export default function ProjectsTab({ focusId, onFocused, group = 'all', onGroup
         {!loaded && <div className="pj-empty">불러오는 중…</div>}
         {loaded && rows.length === 0 && (
           <div className="pj-empty">
-            아직 없습니다. 위의 <strong>새 지시사항</strong>으로 맡기면 여기에 생깁니다.
+            아직 없습니다. 맨 위 <strong>＋ 새 프로젝트</strong>로 맡기면 여기에 생깁니다.
             처음이면 아래에서 하나 골라 보세요. 지시 칸이 채워지고, 고쳐 쓴 뒤 보내면 됩니다.
             <div className="pj-tpl-grid">
               {PROJECT_TEMPLATES.map(t => (

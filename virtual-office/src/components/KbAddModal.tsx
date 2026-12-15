@@ -3,12 +3,18 @@
  *
  * 처음 내려받은 사람에게는 Hermes 가 없어 "이 PDF 위키에 넣어 줘" 를 맡길 곳이 없었다.
  * 지식 주입 칸은 「지식 네트워크」 창 안에 숨어 있었고 글만 받았다.
+ *
+ * 12-11: 「웹 주소」 칸을 「링크」 칸으로 바꿨다. 링크 여러 개(카톡 대화를 통째로 붙여도 된다)를 받아
+ * 서버의 kb_link 엔진이 읽고·요약하고·원문과 대조해 위키 문서(references/)로 만든다. 뒤에서 돌므로
+ * 창을 닫아도 계속한다. 파일·글은 전처럼 모델 없이 원문 그대로 넣는다.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
-import { api, type KbAddResult } from '../api';
+import KbLinkCards, { useLinkJob } from './KbLinkCards';
+import { api, type KbAddResult, type KbLinkJob } from '../api';
 
 type Kind = 'file' | 'url' | 'text';
+const LINK_RE = /https?:\/\/[^\s<>"'`]+/g;
 const MAX_BYTES = 25 * 1024 * 1024;
 const ACCEPT = '.pdf,.docx,.md,.txt,.csv,.json,.html,.htm';
 
@@ -36,9 +42,17 @@ export default function KbAddModal({ onClose, onAdded }: Props) {
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
   const [done, setDone] = useState<{ name: string; r: KbAddResult }[]>([]);
+  const [linkErr, setLinkErr] = useState('');
+  const [started, setStarted] = useState<KbLinkJob | null>(null);
+  const job = useLinkJob(started);
   const pickRef = useRef<HTMLInputElement>(null);
+  // 창을 다시 열면 가장 최근 링크 작업을 보인다(뒤에서 돌던 것)
+  useEffect(() => {
+    void api.kbLinkJobs().then(r => { const j = r?.jobs?.[0]; if (j) setStarted(j); });
+  }, []);
 
-  const ready = kind === 'file' ? files.length > 0 : kind === 'url' ? /^https?:\/\/\S+/.test(url.trim()) : !!text.trim();
+  const linkCount = new Set(url.match(LINK_RE) ?? []).size;
+  const ready = kind === 'file' ? files.length > 0 : kind === 'url' ? linkCount > 0 : !!text.trim();
 
   async function submit() {
     setBusy(true);
@@ -53,8 +67,10 @@ export default function KbAddModal({ onClose, onAdded }: Props) {
         }
         setFiles([]);
       } else if (kind === 'url') {
-        out.push({ name: url.trim(), r: await api.knowledgeAdd({ kind: 'url', url: url.trim(), title: title.trim() }) });
-        if (out[0].r.ok) { setUrl(''); setTitle(''); }
+        setLinkErr('');
+        const r = await api.kbLinksStart({ text: url });
+        if (r.ok && r.id) { setStarted(r); setUrl(''); }
+        else setLinkErr(r.error ?? '시작하지 못했습니다');
       } else {
         out.push({ name: title.trim() || '붙여 넣은 글', r: await api.knowledgeAdd({ kind: 'text', title: title.trim(), content: text }) });
         if (out[0].r.ok) { setText(''); setTitle(''); }
@@ -78,12 +94,19 @@ export default function KbAddModal({ onClose, onAdded }: Props) {
           <button className="hm-close" onClick={onClose} disabled={busy} aria-label="닫기"><Icon name="close" size={14} /></button>
         </div>
         <div className="ka-body">
-          <p className="ka-lead">
-            넣은 자료는 원문 그대로 위키의 <b>읽을 거리</b>(<code>raw/articles</code>)에 저장되고,
-            보보와 부서가 답할 때 근거로 찾아 씁니다. 모델이 고쳐 쓰지 않습니다.
-          </p>
+          {kind === 'url' ? (
+            <p className="ka-lead">
+              링크의 원문은 위키 <code>raw/</code> 에 두고, 모델이 그 원문 안에서 쓴 요약을
+              <b> 위키 문서</b>(<code>references/</code>)로 만듭니다. 모델은 보보와 같은 규칙으로 고릅니다.
+            </p>
+          ) : (
+            <p className="ka-lead">
+              넣은 자료는 원문 그대로 위키의 <b>읽을 거리</b>(<code>raw/articles</code>)에 저장되고,
+              보보와 부서가 답할 때 근거로 찾아 씁니다. 모델이 고쳐 쓰지 않습니다.
+            </p>
+          )}
           <div className="ka-tabs" role="tablist">
-            {tab('file', '파일')}{tab('url', '웹 주소')}{tab('text', '글 붙여넣기')}
+            {tab('file', '파일')}{tab('url', '링크')}{tab('text', '글 붙여넣기')}
           </div>
 
           {kind === 'file' && (
@@ -103,12 +126,17 @@ export default function KbAddModal({ onClose, onAdded }: Props) {
           )}
           {kind === 'url' && (
             <div className="ka-fields">
-              <input className="hm-input" placeholder="https://…" value={url} aria-label="웹 주소"
-                     onChange={e => setUrl(e.target.value)}
-                     onKeyDown={e => { if (e.key === 'Enter' && ready && !busy) void submit(); }} />
-              <input className="hm-input" placeholder="제목 (비우면 페이지 제목)" value={title} aria-label="제목"
-                     maxLength={120} onChange={e => setTitle(e.target.value)} />
-              <p className="ka-note">공개된 웹 페이지와 웹의 PDF 를 받습니다. 로그인이 필요한 페이지나 이 PC 안쪽 주소는 받지 않습니다.</p>
+              <textarea className="hm-input ka-text ka-links" value={url} aria-label="링크"
+                        placeholder={'https://… 한 줄에 하나씩, 또는 대화를 통째로 붙여 넣으세요'}
+                        onChange={e => setUrl(e.target.value)} />
+              <p className="ka-note">
+                {linkCount ? `링크 ${linkCount}개를 찾았습니다. ` : ''}
+                웹 글·PDF·GitHub 저장소·arXiv 논문·YouTube 영상을 읽고 요약해 위키 문서로 만듭니다.
+                요약은 원문과 기계로 대조하고, 읽지 못했거나 대조하지 못한 것은 따로 적습니다.
+                로그인이 필요한 페이지나 이 PC 안쪽 주소는 받지 않습니다.
+              </p>
+              {linkErr && <p className="ka-note ka-err">{linkErr}</p>}
+              {job && job.items.length > 0 && <KbLinkCards job={job} onOpen={onAdded} />}
             </div>
           )}
           {kind === 'text' && (
@@ -139,7 +167,7 @@ export default function KbAddModal({ onClose, onAdded }: Props) {
           <div className="ka-foot">
             <button className="hm-save-btn su-ghost" onClick={onClose} disabled={busy}>닫기</button>
             <button className="hm-save-btn" disabled={!ready || busy} onClick={() => void submit()}>
-              {busy ? '넣는 중…' : '넣기'}
+              {busy ? '넣는 중…' : kind === 'url' && linkCount > 1 ? `${linkCount}개 넣기` : '넣기'}
             </button>
           </div>
         </div>

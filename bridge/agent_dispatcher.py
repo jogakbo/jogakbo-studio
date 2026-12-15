@@ -99,7 +99,10 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 # 없는 장식이었다.
 #
 # 이제 출처는 하나다: server.py 와 공유하는 runtime_config.json.
-# 우선순위는 부서 소속 에이전트의 preferred_model → 공통 두뇌 → 기본값.
+# 우선순위는 「AI 모델」 창의 부서별 선택(providers.choice_for) → 공통 두뇌 → 기본값.
+# 에이전트 파일의 preferred_model 은 더 읽지 않는다(12-10, 화면 검토 S6) — 한 명의
+# 칸처럼 보였지만 부서 폴더에서 처음 값이 있는 에이전트의 것이 **부서 전체**에 걸렸고,
+# 뒤 순서 에이전트의 값은 조용히 무시됐다.
 # 매번 파일을 읽는다. 데몬을 재시작하지 않아도 UI 에서 바꾼 값이 바로 먹는다.
 FALLBACK_LOCAL_MODEL = "qwen2.5:7b"
 RUNTIME_CONFIG = MYUNG_TECH_WORKSPACE / "runtime_config.json"
@@ -114,23 +117,13 @@ def global_model() -> str:
         return FALLBACK_LOCAL_MODEL
 
 
-def dept_local_model(dept_id: str) -> str:
-    """부서에 쓸 로컬 모델.
+def dept_local_model(dept_id: str) -> str:  # noqa: ARG001 — 부르는 자리의 모양을 지킨다
+    """부서가 로컬(Ollama)로 돌 때, 따로 고른 모델이 없으면 쓸 모델 = 공통 두뇌.
 
-    태스크는 에이전트가 아니라 부서로 들어온다. 그래서 에이전트 개인에게
-    모델을 붙일 자리가 없다 — 부서 안에 전용 두뇌를 지정해 둔 에이전트가
-    있으면 그 부서 전체가 그 모델을 쓰는 것으로 해석한다. 파일 이름 순으로
-    처음 발견한 것을 쓴다(같은 입력이면 같은 결과가 나오도록).
+    태스크는 에이전트가 아니라 부서로 들어온다. 그래서 모델은 부서 단위로 고른다 —
+    「AI 모델」 창의 부서 탭(providers.choice_for, choose_backend 가 먼저 본다).
+    에이전트 파일의 preferred_model 은 읽지 않는다(12-10, 위 주석).
     """
-    agents_dir = MYUNG_TECH_WORKSPACE / "departments" / dept_id / "agents"
-    try:
-        for f in sorted(agents_dir.glob("*.json")):
-            data = json.loads(f.read_text(encoding="utf-8-sig"))
-            picked = (data.get("preferred_model") or "").strip()
-            if picked:
-                return picked
-    except Exception:
-        pass
     return global_model()
 
 # 부서별 두뇌 등급. 완전무료를 유지하면서 성능을 확보하는 배분이다.

@@ -27,9 +27,12 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
 
 export const DELEGATE_EVENT = 'mt:delegate';
 
-export interface DelegateDetail { text: string; kind?: 'nodata' }
+/** dept = 부서 카드의 「이 부서에 맡기기」(12-10, 입구 하나). 산출물이 모두 그 부서로 간다. */
+export interface DelegateDetail { text: string; kind?: 'nodata'; dept?: string }
 
-/** 채팅을 맡기기 모드로 열고 지시 칸을 채운다(App 이 듣는다). 템플릿의 종류도 함께 넘긴다. */
-export function openDelegate(t: Pick<ProjectTemplate, 'text' | 'kind'>): void {
-  window.dispatchEvent(new CustomEvent<DelegateDetail>(DELEGATE_EVENT, { detail: { text: t.text, kind: t.kind } }));
+/** 채팅을 맡기기 모드로 열고 지시 칸을 채운다(App 이 듣는다). 일을 맡기는 **유일한 창**이다 —
+ *  머리 「＋ 새 프로젝트」, 템플릿, 부서 카드가 모두 이것을 부른다. */
+export function openDelegate(t: Partial<DelegateDetail> = {}): void {
+  window.dispatchEvent(new CustomEvent<DelegateDetail>(DELEGATE_EVENT,
+    { detail: { text: t.text ?? '', kind: t.kind, dept: t.dept } }));
 }

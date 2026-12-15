@@ -9,7 +9,8 @@ import OpsMap         from './components/OpsMap';
 
 import MemoryModal     from './components/MemoryModal';
 import ModelModal, { choiceLabel } from './components/ModelModal';
-import type { ModelChoice } from './api';
+import type { ModelChoice, MissingModel, KbLinkJob } from './api';
+import KbLinkCards, { useLinkJob } from './components/KbLinkCards';
 import ManageModal     from './components/ManageModal';
 import TaskDrawer      from './components/TaskDrawer';
 import ExperimentsBox from './components/ExperimentsBox';
@@ -52,8 +53,8 @@ import { api, track, AgentSummary, deptLabels, type ApprovalRow,
 import './styles/hermes.css';
 import Icon from './components/Icon';
 import { trashChanged } from './components/trashEvent';
-import { openKbAdd, KB_ADD_EVENT } from './kbAdd';
-import { DELEGATE_EVENT, type DelegateDetail } from './projectTemplates';
+import { openKbAdd, openKbDoc, KB_ADD_EVENT, KB_OPEN_EVENT } from './kbAdd';
+import { DELEGATE_EVENT, openDelegate, type DelegateDetail } from './projectTemplates';
 import { HELP_EVENT, type HelpTopic } from './help';
 import HelpModal from './components/HelpModal';
 import FirstTour from './components/FirstTour';
@@ -77,7 +78,31 @@ interface ChatMsg {
   at?:    number;
   /** 12-03 이전에 저장된 기록의 시각 글자. 새로 쓰지 않는다. */
   ts?:    string;
+  /** 답을 기다리는 중인 말풍선(12-10). 이 동안만 status 를 고쳐 쓴다. */
+  pending?: boolean;
+  /** 말풍선 아래 작은 줄 — "답 쓰는 중 · 12초" 같은 진행. 기록에는 남지 않는다. */
+  status?: string;
+  /** 말풍선 아래 버튼(12-10 런타임 1단계): 막힌 모델 [다시]·[다른 모델로], 오래 걸리는 Hermes [기본 보보로 답 받기]. */
+  actions?: BoboAction[];
+  /** 버튼이 다시 보낼 질문 */
+  question?: string;
+  /** 기본 보보가 받은 링크들 — [넣기] 가 위키에 넣는다(12-11) */
+  links?: string[];
+  /** [넣기] 로 시작한 링크 위키화 작업. 말풍선 아래에 진행·결과 카드로 보인다. */
+  linkJob?: KbLinkJob;
 }
+type BoboAction = 'retry' | 'other_model' | 'lite_once' | 'kb_links';
+const BOBO_ACTION_LABEL: Record<BoboAction, string> = {
+  retry: '다시', other_model: '다른 모델로', lite_once: '기본 보보로 답 받기', kb_links: '넣기',
+};
+
+/** 말풍선 아래 링크 위키화 카드 — 끝날 때까지 상태를 읽는다. */
+function ChatLinkJob({ job }: { job: KbLinkJob }) {
+  const live = useLinkJob(job);
+  return live ? <KbLinkCards job={live} onOpen={openKbDoc} compact /> : null;
+}
+/** 확장 보보(Hermes)가 이만큼 넘게 걸리면 [기본 보보로 답 받기] 를 보인다. */
+const HERMES_SLOW_SEC = 30;
 
 interface TaskItem {
   task_id: string;
@@ -218,7 +243,7 @@ const QUICK_CHIPS = [
     prompt: '지금 내가 처리해야 할 것(결재·멈춘 프로젝트 포함)과 우선순위를 정리해줘.' },
 ];
 
-/* 처음 쓰는 사람의 칩(12-09). 가벼운 보보(Hermes 없음)이거나 위키가 비었을 때 위 칩 대신 보인다.
+/* 처음 쓰는 사람의 칩(12-09). 기본 보보(Hermes 없음)이거나 위키가 비었을 때 위 칩 대신 보인다.
    위 칩 셋은 보보의 도구(위키 목록·결재함 조회)와 차 있는 위키를 가정해서, 새 사용자에게는
    아무 칩도 보이지 않았다. 여기 것은 도구 없이도 되는 것만 둔다. */
 const STARTER_CHIPS = [
@@ -228,7 +253,7 @@ const STARTER_CHIPS = [
   { label: '프로젝트 맡겨 보기', action: 'projects' as const },
 ];
 
-/* 가벼운 보보가 못 하는 부탁(웹 읽기·위키에 넣기)인지. 모델 답이 아니라 사용자 말로 가린다 —
+/* 기본 보보가 못 하는 부탁(웹 읽기·위키에 넣기)인지. 모델 답이 아니라 사용자 말로 가린다 —
    작은 모델은 "못 합니다" 를 매번 같은 말로 하지 않는다. */
 const KB_INTENT = /위키에\s*(넣|저장|추가|올려)|https?:\/\/|링크|웹\s*페이지|사이트.*(읽|요약)|(읽어|요약해).*(주소|url)/i;
 
@@ -374,7 +399,7 @@ function MainScreen() {
   const [assistantSid, setAssistantSid] = useState<string>('');
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [assistantUp, setAssistantUp] = useState<boolean | null>(null);
-  // Hermes 가 없으면 서버의 가벼운 보보가 답한다(도구 없음). 모델이 하나도 없으면 hint 가 온다.
+  // Hermes 가 없으면 서버의 기본 보보가 답한다(도구 없음). 모델이 하나도 없으면 hint 가 온다.
   const [assistantLite, setAssistantLite] = useState<{ lite: boolean; hint: string }>({ lite: false, hint: '' });
   // 기본 대화 상대는 보보다. 부서는 "일을 시키는" 쪽이라 성격이 다르다.
   const [dept,        setDept]        = useState('assistant');
@@ -484,9 +509,12 @@ function MainScreen() {
   // 보보 대화 모델: 채팅창에서 바로 보고 바꾼다(모델 설정의 '보보 대화' 칸과 같은 값). 12-07
   const [boboPick,    setBoboPick]    = useState(false);
   const [boboLabel,   setBoboLabel]   = useState('');
+  // 저장된 보보·기본 모델이 공급자 목록에서 사라졌으면(12-10) 채팅 첫 줄에 알린다. 호출은 서버가 자동으로 돌린다.
+  const [boboMissing, setBoboMissing] = useState<MissingModel[]>([]);
   const loadBobo = useCallback(async () => {
     const d = await api.getProviders();
     if (d?.providers) setBoboLabel(d.bobo ? choiceLabel(d.bobo, d.providers) : '자동');
+    if (d) setBoboMissing(d.missing ?? []);
   }, []);
   useEffect(() => { void loadBobo(); }, [loadBobo]);
   const [jobModel,    setJobModel]    = useState<{ c: ModelChoice; label: string } | null>(null);
@@ -999,6 +1027,130 @@ function MainScreen() {
     setMessages(shown);
   }, []);
 
+  // 보보에게 한 번 묻는다. send 와 말풍선 버튼([다시]·[다른 모델로]·[기본 보보로 답 받기])이 같이 쓴다.
+  // 기다리는 동안 0.5초마다 진행을 읽는다(12-10). 기본 보보는 단계와 쓰는 중인 글을, 확장 보보(Hermes)는
+  // 게이트웨이 로그에서 읽은 단계(무료 모델 한도 — 다시 시도 2/5, qwen3-kb 로 넘김 …)를 준다.
+  // 실패는 한국어 한 줄 + 버튼으로 보인다 — 영어 원문(detail)은 보이지 않는다.
+  const boboWait = useRef<{ ctl: AbortController; sid: string; text: string } | null>(null);
+  const askBobo = async (text: string, autoOnce = false) => {
+    setRunning(true);
+    pushMsg({ role: 'assistant', sender: '보보', text: '생각하는 중…', pending: true, status: '보내는 중' });
+    const t0 = Date.now();
+    let liveTimer: number | undefined;
+    const ctl = new AbortController();
+    const settle = (patch: Partial<ChatMsg>) => setMessages(prev => {
+      const copy = [...prev];
+      const i = copy.map(m => m.pending).lastIndexOf(true);
+      if (i < 0) return prev;
+      copy[i] = { ...copy[i], at: Date.now(), pending: false, status: undefined, actions: undefined, ...patch };
+      return copy;
+    });
+    const tick = async (id: string) => {
+      const lv = await api.assistantLive(id);
+      const sec = Math.round((Date.now() - t0) / 1000);
+      setMessages(prev => {
+        const copy = [...prev];
+        const last = copy[copy.length - 1];
+        if (!last?.pending) return prev;
+        const slow = !!(lv?.hermes || (!lv?.active && !assistantLite.lite)) && sec >= HERMES_SLOW_SEC;
+        const base = lv?.hermes
+          ? { ...last, status: `${lv.active ? (lv.label ?? '답을 기다리는 중') : '답을 기다리는 중'} · ${sec}초` }
+          : lv?.active
+            ? { ...last, text: lv.text || '생각하는 중…', status: `${lv.label ?? '답 쓰는 중'} · ${sec}초` }
+            : { ...last, status: `답을 기다리는 중 · ${sec}초` };
+        copy[copy.length - 1] = slow
+          ? { ...base, status: `${base.status} — 오래 걸립니다`, actions: ['lite_once'], question: text }
+          : base;
+        return copy;
+      });
+    };
+    try {
+      let sid = assistantSid;
+      if (!sid) {
+        const made = await api.assistantNewSession(`대시보드 · ${nowStr()}`);
+        sid = made?.session?.id ?? '';
+        if (sid) setAssistantSid(sid);
+      }
+      if (!sid) throw new Error('세션을 만들지 못했습니다');
+      const liveSid = sid;
+      boboWait.current = { ctl, sid, text };
+      liveTimer = window.setInterval(() => void tick(liveSid), 500);
+      const r = await api.assistantChat(sid, text, ctl.signal, autoOnce);
+      window.clearInterval(liveTimer);
+      if (ctl.signal.aborted) return;      // [기본 보보로 답 받기] 가 이 말풍선을 이어 받았다
+      // 보보는 message 를 {role, content} 객체로 준다. 그대로 넣으면 React 가 죽는다(겪었다) — content 를 꺼낸다.
+      const raw = r?.message;
+      const said = typeof raw === 'string' ? raw : (raw?.content ?? '');
+      if (said) {
+        const linkAsk = !!r?.links?.length && !!r?.actions?.includes('kb_links');
+        settle({ text: r?.notice ? `${said}\n\n(${r.notice})` : said,
+                 ...(linkAsk ? { actions: ['kb_links'] as BoboAction[], links: [...(r?.links ?? [])] } : {}) });
+      } else if (r?.error) {
+        settle({ text: `⚠ ${r.error}${r.hint ? `\n\n${r.hint}` : ''}`,
+                 actions: r.actions ? [...r.actions] : undefined,
+                 question: text });
+      } else {
+        settle({ text: '빈 응답이 왔습니다 — 다시 물어봐 주세요.', actions: ['retry'], question: text });
+      }
+    } catch (e) {
+      settle({
+        text: `⚠ 보보에 닿지 못했습니다 (${e instanceof Error ? e.message : String(e)})`
+              + (assistantLite.lite ? '' : '\n\n조각보를 다시 시작해 주세요(START.bat).'),
+        actions: ['retry'], question: text,
+      });
+    } finally {
+      window.clearInterval(liveTimer);
+      // [기본 보보로 답 받기] 로 넘겼으면(abort) 그쪽이 running 을 맡는다.
+      if (!ctl.signal.aborted) {
+        if (boboWait.current?.ctl === ctl) boboWait.current = null;
+        setRunning(false);
+      }
+    }
+  };
+
+  // 말풍선 버튼. 누른 말풍선의 버튼은 지운다(두 번 누르지 않게).
+  const boboAction = async (m: ChatMsg, a: BoboAction) => {
+    if (a === 'kb_links') {
+      const urls = m.links ?? [];
+      if (!urls.length) return;
+      setMessages(prev => prev.map(x => x.id === m.id ? { ...x, actions: undefined, status: '위키에 넣기 시작…' } : x));
+      const r = await api.kbLinksStart({ urls });
+      setMessages(prev => prev.map(x => x.id !== m.id ? x : (r.ok && r.id
+        ? { ...x, status: undefined,
+            linkJob: { id: r.id, created: r.created, finished: r.finished, model: r.model, items: r.items } }
+        : { ...x, status: `⚠ ${r.error ?? '시작하지 못했습니다'}`, actions: ['kb_links' as BoboAction] })));
+      return;
+    }
+    const q = m.question;
+    if (!q) return;
+    if (a === 'lite_once') {
+      const w = boboWait.current;
+      if (!w) return;
+      boboWait.current = null;
+      w.ctl.abort();          // 화면은 기다리기를 그만둔다. Hermes 는 하던 답을 계속 만들어 기록에 남긴다.
+      setMessages(prev => prev.map(x => x.id === m.id
+        ? { ...x, actions: undefined, status: '기본 보보에게 묻는 중…' } : x));
+      setRunning(true);
+      try {
+        const r = await api.assistantLiteOnce(w.sid, q);
+        const raw = r?.message;
+        const said = typeof raw === 'string' ? raw : (raw?.content ?? '');
+        setMessages(prev => prev.map(x => x.id === m.id ? {
+          ...x, at: Date.now(), pending: false, status: undefined,
+          sender: '보보 (기본)',
+          text: said ? `${said}${r?.notice ? `\n\n(${r.notice})` : ''}`
+                     : `⚠ ${r?.error ?? '기본 보보도 답하지 못했습니다'}`,
+        } : x));
+      } finally {
+        setRunning(false);
+      }
+      return;
+    }
+    if (running) return;
+    setMessages(prev => prev.map(x => x.id === m.id ? { ...x, actions: undefined } : x));
+    await askBobo(q, a === 'other_model');
+  };
+
   const send = async (text: string, targetDept: string) => {
     if (!text.trim() || running) return;
     setInput('');
@@ -1011,45 +1163,7 @@ function MainScreen() {
     // 묻는 것" 과 "학술연구부에 일을 시키는 것" 을 한쪽으로 합치면 다른
     // 쪽이 할 수 있던 일이 사라진다.
     if (targetDept === 'assistant') {
-      pushMsg({ role: 'assistant', sender: '보보', text: '생각하는 중…' });
-      try {
-        let sid = assistantSid;
-        if (!sid) {
-          const made = await api.assistantNewSession(`대시보드 · ${nowStr()}`);
-          sid = made?.session?.id ?? '';
-          if (sid) setAssistantSid(sid);
-        }
-        if (!sid) throw new Error('세션을 만들지 못했습니다');
-        const r = await api.assistantChat(sid, text);
-        // 보보는 message 를 {role, content} 객체로 준다. 그대로
-        // 넣으면 React 가 죽는다(겪었다) — content 를 꺼낸다.
-        const raw = r?.message;
-        const said = typeof raw === 'string' ? raw : (raw?.content ?? '');
-        const reply = said
-          || (r?.error ? `⚠ ${r.error}${r.hint ? `\n\n${r.hint}` : ''}` : '');
-        setMessages(prev => {
-          const copy = [...prev];
-          copy[copy.length - 1] = {
-            ...copy[copy.length - 1],
-            at: Date.now(),
-            text: reply || '빈 응답이 왔습니다 — 게이트웨이 로그를 확인하십시오.',
-          };
-          return copy;
-        });
-      } catch (e) {
-        setMessages(prev => {
-          const copy = [...prev];
-          copy[copy.length - 1] = {
-            ...copy[copy.length - 1],
-            at: Date.now(),
-            text: `보보에 닿지 못했습니다: ${e instanceof Error ? e.message : String(e)}`
-                  + (assistantLite.lite ? '' : '\n\n보보 게이트웨이(Hermes)가 꺼져 있을 수 있습니다. 조각보를 다시 시작해 주세요(START.bat).'),
-          };
-          return copy;
-        });
-      } finally {
-        setRunning(false);
-      }
+      await askBobo(text);
       return;
     }
 
@@ -1117,7 +1231,9 @@ function MainScreen() {
   // 템플릿이 정한 프로젝트 종류(「자료 불필요」). 맡기기 칸 옆에 칩으로 보이고, ×로 뺄 수 있다.
   // 맡기기 모드를 끄면 함께 없어진다 — 사용자가 직접 쓴 일은 기본 규칙 그대로다.
   const [delegateKind, setDelegateKind] = useState<'nodata' | null>(null);
-  useEffect(() => { if (!delegateMode) setDelegateKind(null); }, [delegateMode]);
+  // 부서 카드의 「이 부서에 맡기기」로 연 경우 그 부서(12-10). 칩으로 보이고 ×로 뺄 수 있다.
+  const [delegateDept, setDelegateDept] = useState<string | null>(null);
+  useEffect(() => { if (!delegateMode) { setDelegateKind(null); setDelegateDept(null); } }, [delegateMode]);
 
   const attachFile = async (f: File) => {
     if (f.size > 25 * 1024 * 1024) {
@@ -1162,11 +1278,12 @@ function MainScreen() {
     const idea = withAttachments(input).trim();
     if (!idea) return;
     const kind = delegateKind;
+    const dept = delegateDept;
     setInput('');
     setAttached([]);
     setDelegateMode(false);
-    pushMsg({ role: 'user', sender: me(), text: `조각보에 맡기기\n\n${idea}` });
-    const r = await api.createProject(idea, jobModel?.c ?? null, kind);
+    pushMsg({ role: 'user', sender: me(), text: `조각보에 맡기기${dept ? ` — ${deptName(dept)}` : ''}\n\n${idea}` });
+    const r = await api.createProject(idea, jobModel?.c ?? null, kind, dept);
     setJobModel(null);
     if (!r?.ok) {
       pushMsg({ role: 'assistant', sender: NOTICE_SENDER,
@@ -1179,7 +1296,7 @@ function MainScreen() {
       `프로젝트 \`${r.project?.id ?? '?'}\``,
       '',
       '1. 오케스트레이터가 계획을 세웁니다 (수십 초)',
-      '2. 산출물마다 맡을 부서가 정해집니다',
+      dept ? `2. 산출물은 모두 ${deptName(dept)}가 맡습니다` : '2. 산출물마다 맡을 부서가 정해집니다',
       '3. **결재함에 「착수 승인」이 올라옵니다** — 승인하셔야 부서가 움직입니다',
       '',
       '→ 프로젝트 탭에서 진행을 보실 수 있습니다.',
@@ -1196,21 +1313,24 @@ function MainScreen() {
   useEffect(() => {
     const go = () => setActiveTab('knowledge');
     window.addEventListener(KB_ADD_EVENT, go);
-    return () => window.removeEventListener(KB_ADD_EVENT, go);
+    window.addEventListener(KB_OPEN_EVENT, go);
+    return () => { window.removeEventListener(KB_ADD_EVENT, go); window.removeEventListener(KB_OPEN_EVENT, go); };
   }, []);
   useEffect(() => {
     const go = (e: Event) => setHelpTopic(((e as CustomEvent).detail as HelpTopic) || 'start');
     window.addEventListener(HELP_EVENT, go);
     return () => window.removeEventListener(HELP_EVENT, go);
   }, []);
-  /* 프로젝트 템플릿(프로젝트 탭 빈 화면) → 메인 채팅을 맡기기 모드로 열고 지시 칸을 채운다. */
+  /* 일을 맡기는 창은 하나다(12-10, A안): 머리 「＋ 새 프로젝트」, 프로젝트 템플릿, 부서 카드의
+     「이 부서에 맡기기」가 모두 메인 채팅을 맡기기 모드로 연다. 템플릿이면 지시 칸을 채운다. */
   useEffect(() => {
     const go = (e: Event) => {
       const d = (e as CustomEvent<DelegateDetail>).detail;
       setActiveTab('main');
       setDelegateMode(true);
       setDelegateKind(d?.kind ?? null);
-      setInput(d?.text ?? '');
+      setDelegateDept(d?.dept ?? null);
+      if (d?.text) setInput(d.text);
       setTimeout(() => textareaRef.current?.focus(), 100);
     };
     window.addEventListener(DELEGATE_EVENT, go);
@@ -1285,16 +1405,17 @@ function MainScreen() {
             눈에 띄는 자리라 비워 두지 않고, 지금 무슨 일이 있는지 말하고
             그 일이 있는 탭으로 보내는 버튼으로 바꿨다. */}
         <button
-          className="hs-start-btn"
+          className="hs-start-btn" data-tour="new-project"
           style={cycleStatus === 'waiting' ? { background: C.warn }
                : cycleStatus === 'executing' ? { background: C.primary2 } : {}}
           title={cycleStatus === 'executing' ? '진행 중인 일을 봅니다'
                : cycleStatus === 'waiting'
                  ? `${say('사장님')} 손이 필요한 것 ${waitTotal}건 — ${waitParts.join(' + ') || '없음'}`
                : '새 프로젝트를 시작합니다'}
-          // 결재든 멈춘 프로젝트든 **둘 다 프로젝트 탭**에 있다. 전에는
-          // if/else 양쪽이 같은 일을 하는 분기가 남아 있었다.
-          onClick={() => setActiveTab('projects')}
+          // 결재든 멈춘 프로젝트든 **둘 다 프로젝트 탭**에 있다. 할 일이 없을 때는
+          // 일을 맡기는 **유일한 입구**다(12-10, A안) — 맡기기 창을 바로 연다.
+          onClick={() => (cycleStatus === 'executing' || cycleStatus === 'waiting'
+            ? setActiveTab('projects') : openDelegate())}
         >
           {cycleStatus === 'executing'
             ? `일하는 중 ${(activity.projects_running ?? 0) + (activity.tasks_busy ?? 0)}`
@@ -1309,6 +1430,13 @@ function MainScreen() {
               </>
             : '＋ 새 프로젝트'}
         </button>
+        {/* 위 버튼이 진행·결재 상태를 말하는 동안에도 입구는 늘 있어야 한다. */}
+        {(cycleStatus === 'executing' || cycleStatus === 'waiting') && (
+          <button className="hs-theme-btn" onClick={() => openDelegate()}
+                  title="새 프로젝트 — 조각보에 일을 맡깁니다" aria-label="새 프로젝트">
+            <Icon name="plus" size={17} />
+          </button>
+        )}
 
         {/* ── 알림 벨 ── */}
         {/* 테마 — 어둡게 → 밝게 → 기기 설정 따라. 누르면 다음 것으로 바꾸고 새로고침한다. */}
@@ -1611,19 +1739,7 @@ function MainScreen() {
                 <span className="ceo-kpi-value red">{ceoCount.paused}</span>
               </button>
             )}
-            {/* 새 프로젝트 입력칸을 뺐으므로 일을 맡기는 입구는 여기다.
-                대화창을 **맡기기 모드로** 연다 — 그냥 열면 보보와의 대화가
-                되고, 프로젝트로 맡겨지지 않는다. */}
-            <button
-              className="ceo-new-btn"
-              onClick={() => {
-                setActiveTab('main');
-                setDelegateMode(true);
-                setTimeout(() => textareaRef.current?.focus(), 100);
-              }}
-            >
-              새 지시사항
-            </button>
+            {/* 「새 지시사항」 버튼이 있던 자리. 입구는 머리 「＋ 새 프로젝트」 하나다(12-10, A안). */}
           </div>
 
           {/* 결재함 + 진행 중인 프로젝트. 칸반은 태스크 큐만 보므로
@@ -1683,9 +1799,6 @@ function MainScreen() {
           cycleStatus={cycleStatus}
           onOpenProjects={() => setActiveTab('projects')}
           onAgentsChanged={() => { void loadDepartments(); api.listAgents().then(d => setAgents(d?.agents ?? [])); }}
-          // **한 번짜리.** 입력창을 그 부서에 묶지 않는다 — 묶으면 보보로
-          // 돌아올 길이 없다(대화 상대 피커를 없앴다).
-          onDeptChat={(d, msg) => { setActiveTab('main'); setTimeout(() => send(msg, d), 100); }}
         />
       )}
 
@@ -1721,7 +1834,7 @@ function MainScreen() {
                 // 보보를 넣는다. 메인 채팅의 **기본 상대**인데 이 줄만
                 // 없었다 — 게이트웨이가 꺼져 있어도 현황판은 전부 초록이라,
                 // 사장님은 메시지를 보내고 나서야 안 된다는 걸 알았다(실측).
-                ['보보', assistantUp === true && !assistantLite.hint, assistantLite.lite ? '가벼운 보보(도구 없음)' : '연결됨',
+                ['보보', assistantUp === true && !assistantLite.hint, assistantLite.lite ? '기본 보보(도구 없음)' : '연결됨',
                  assistantUp === null ? '확인 중' : assistantLite.hint ? '쓸 모델 없음' : '꺼짐'],
               ];
               const bad = checks.filter(c => !c[1]);
@@ -1816,7 +1929,7 @@ function MainScreen() {
                   <button className="hs-section-link" onClick={() => setActiveTab('projects')}>전체 보기</button>
                 </div>
                 {live.length === 0 ? (
-                  <p className="hs-side-empty">아직 프로젝트가 없습니다. 위의 「새 프로젝트」로 시작합니다.</p>
+                  <p className="hs-side-empty">아직 프로젝트가 없습니다. 맨 위 「＋ 새 프로젝트」로 시작합니다.</p>
                 ) : (
                   <>
                     {/* 상태가 한 가지뿐이면 띠는 한 색 막대일 뿐이라 그리지 않는다 */}
@@ -2040,6 +2153,19 @@ function MainScreen() {
                   </div>
                 </div>
               )}
+              {boboMissing.length > 0 && (
+                <div className="hs-model-gone" role="status" style={{ borderColor: C.warn, color: C.text }}>
+                  <Icon name="alert" size={14} />
+                  <span>
+                    {boboMissing.some(x => x.reason !== 'hidden') && (
+                      <>선택한 모델이 목록에서 사라졌습니다 — {boboMissing.filter(x => x.reason !== 'hidden')
+                        .map(x => `${x.label}: ${x.model}`).join(', ')}. 지금은 자동으로 고릅니다. </>
+                    )}
+                    {boboMissing.filter(x => x.reason === 'hidden').map(x => `${x.label}: ${x.why}`).join(' ')}
+                  </span>
+                  <button className="hs-chip" onClick={() => setBoboPick(true)}>바꾸기</button>
+                </div>
+              )}
               <StatusCard brief={brief} open={messages.length === 0} onRefresh={() => void refreshBrief()} />
               {messages.map((m, i) => (
                 <div key={m.id} className={`hs-msg ${m.role}`}>
@@ -2056,13 +2182,23 @@ function MainScreen() {
                   <div className="hs-msg-body">
                     <div className="hs-msg-sender">{[m.sender, whenStr(m)].filter(Boolean).join(' · ')}</div>
                     <ChatBody text={m.text} role={m.role} />
-                    {/* 가벼운 보보가 못 하는 부탁이었으면 할 수 있는 곳으로 가는 길을 붙인다. */}
+                    {m.status && <div className="hs-msg-status" aria-live="polite">{m.status}</div>}
+                    {m.linkJob && <ChatLinkJob job={m.linkJob} />}
+                    {m.actions && m.actions.length > 0 && (
+                      <div className="hs-msg-acts">
+                        {m.actions.map(a => (
+                          <button key={a} className="hs-chip" onClick={() => void boboAction(m, a)}
+                                  disabled={a !== 'lite_once' && running}>{BOBO_ACTION_LABEL[a]}</button>
+                        ))}
+                      </div>
+                    )}
+                    {/* 기본 보보가 못 하는 부탁이었으면 할 수 있는 곳으로 가는 길을 붙인다. */}
                     {assistantLite.lite && m.role === 'assistant' && m.sender !== NOTICE_SENDER
-                      && m.text !== '생각하는 중…'
+                      && m.text !== '생각하는 중…' && !m.pending && !m.links
                       && (KB_INTENT.test(messages[i - 1]?.role === 'user' ? messages[i - 1].text : '') || m.text.includes('자료 넣기')) && (
                       <div className="hs-msg-acts">
                         <button className="hs-chip" onClick={openKbAdd}>＋ 위키에 자료 넣기</button>
-                        <button className="hs-chip" onClick={() => setActiveTab('projects')}>프로젝트로 맡기기</button>
+                        <button className="hs-chip" onClick={() => openDelegate()}>프로젝트로 맡기기</button>
                       </div>
                     )}
                   </div>
@@ -2080,7 +2216,7 @@ function MainScreen() {
           </div>
 
           {/* Quick chips — 셋 다 보보의 도구(위키 목록·결재함 조회)가 있어야 한다.
-              가벼운 보보(Hermes 없음)에서는 답을 지어내게 되므로 숨긴다. */}
+              기본 보보(Hermes 없음)에서는 답을 지어내게 되므로 숨긴다. */}
           <div className="hs-chips">
             {!assistantLite.lite && kbTotal !== 0 ? QUICK_CHIPS.map(c => (
               <button key={c.label} className="hs-chip" onClick={() => handleChip(c)} disabled={running}>
@@ -2217,6 +2353,12 @@ function MainScreen() {
                 <span className="hs-mode-chip" title="보내면 조각보에 프로젝트로 맡깁니다">
                   맡기기
                   <button aria-label="맡기기 모드 끄기" onClick={() => setDelegateMode(false)}><Icon name="close" size={14} /></button>
+                </span>
+              )}
+              {delegateMode && delegateDept && (
+                <span className="hs-mode-chip" title="계획의 산출물을 모두 이 부서가 맡습니다. 빼면 오케스트레이터가 나눕니다.">
+                  {deptName(delegateDept)}
+                  <button aria-label="부서 지정 빼기" onClick={() => setDelegateDept(null)}><Icon name="close" size={14} /></button>
                 </span>
               )}
               {delegateMode && delegateKind === 'nodata' && (

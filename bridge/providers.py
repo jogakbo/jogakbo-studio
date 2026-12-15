@@ -78,6 +78,21 @@ PROVIDERS: dict[str, dict] = {
 CLAUDE_MODELS = ("sonnet", "opus", "haiku")
 DEFAULT_PLAN_CAP = 10
 
+# ── 개인용 공급자(12-11 결정) ───────────────────────────────────────────────
+# Claude 플랜(이 PC 의 claude.exe -p)은 공개판에서 뺀다. Anthropic 의 Claude Code 「Legal and compliance」·
+# Usage Policy 는 제3자 앱이 Free/Pro/Max 구독 자격으로 요청을 중계하는 것을 허용하지 않고, 남에게 주는
+# 제품은 API 키(Agent SDK 포함)를 쓰라고 한다(research/jogakbo-differentiation-review-20261211.md §4).
+# 자기 PC 에서 자기 구독으로만 쓰는 사람은 JOGAKBO_PERSONAL_CLAUDE_PLAN=1(환경 변수나 .env)로 켠다.
+# 꺼져 있으면 목록·화면에 나오지 않고 run 이 부르지도 않는다. 공식 경로인 Claude API(anthropic, 키)는 그대로.
+PERSONAL_ONLY = {"claude": "JOGAKBO_PERSONAL_CLAUDE_PLAN"}
+HIDDEN_WHY = "이 판에서는 쓸 수 없습니다 — 다른 두뇌를 고르세요"
+
+
+def hidden(name: str) -> bool:
+    """공개판에서 숨긴 공급자인가(개인용 스위치가 꺼져 있으면 True)."""
+    var = PERSONAL_ONLY.get(name)
+    return bool(var) and env(var).lower() not in ("1", "true", "yes", "on")
+
 
 # ── 설정 ────────────────────────────────────────────────────────────────
 def config() -> dict:
@@ -121,6 +136,14 @@ def clean_choice(c) -> dict | None:
     return {"provider": prov, "model": str(c.get("model") or "").strip()[:120]}
 
 
+def pickable(c) -> dict | None:
+    """화면에서 새로 고를 때. clean_choice + 숨긴 공급자 거절."""
+    got = clean_choice(c)
+    if got and hidden(got["provider"]):
+        raise ProviderError(f"{PROVIDERS[got['provider']]['label']}: {HIDDEN_WHY}")
+    return got
+
+
 def choice_for(dept: str = "", project: dict | None = None) -> dict | None:
     """사람이 고른 것. 고르지 않았으면 None(자동)."""
     mc = config().get("model_choice") or {}
@@ -144,18 +167,20 @@ def bobo_choice() -> dict | None:
     return c if isinstance(c, dict) and c.get("provider") in BOBO_OK else None
 
 
-def bobo_override() -> dict | None:
+def bobo_override(auto: bool = False) -> dict | None:
     """보보 대화 한 번에 쓸 {model, base_url, api_key}. 고르지 않았으면 None(Hermes 설정 그대로).
 
     고른 것이 지금 못 쓰는 상태면 ProviderError — 다른 모델로 몰래 바꾸지 않는다.
     """
     c = bobo_choice()
-    if not c:
+    if not c or auto:        # auto: [다른 모델로] — 이번 한 번 Hermes 설정(자동)대로
         return None
     import agent_dispatcher as d
     prov, model = c["provider"], c.get("model") or ""
     if not model:
         raise ProviderError("보보 모델이 비어 있습니다 — 모델 설정에서 다시 골라 주세요")
+    if listed(prov, model) is False:
+        return None          # 목록에서 사라진 모델 — Hermes 설정(자동)대로. 화면은 missing_choices 로 알린다
     if prov == "router":
         return {"model": model, "base_url": d.ROUTER_BASE_URL, "api_key": d._router_key()}  # noqa: SLF001
     if prov == "ollama":
@@ -229,9 +254,17 @@ def _models(name: str) -> dict:
             if not rows:
                 return {"ready": False, "models": [],
                         "why": "Ollama 는 있지만 받은 모델이 없습니다. 예: ollama pull qwen2.5:7b"}
-            return {"ready": True, "why": "", "models": [
-                {"id": m["name"], "label": f"{m['name']} · {m['size'] / 1e9:.0f}GB" if m.get("size") else m["name"], "available": True}
-                for m in rows if not re.search(r"bge|embed|rerank", m["name"])]}
+            # 이름이 아니라 /api/show 의 능력·최대 컨텍스트로 가린다(12-10, ollama_fit). 대화용이 아니면
+            # 고르지 못하게 하고, 맞지 않는 점(8k 미만·GPU 보다 큼)은 이유로 보인다.
+            import ollama_fit
+            out = []
+            for m in rows:
+                f = ollama_fit.check(m["name"], m)
+                out.append({"id": m["name"],
+                            "label": f"{m['name']} · {m['size'] / 1e9:.0f}GB" if m.get("size") else m["name"],
+                            "available": f["chat"], "why": f["why"], "context": f["ctx"],
+                            "warn": f["warn"] if f["chat"] else []})
+            return {"ready": True, "why": "", "models": sorted(out, key=lambda m: not m["available"])}
         if meta.get("key"):
             key = env(meta["key"])
             if not key:
@@ -257,6 +290,41 @@ def _models(name: str) -> dict:
     return {"ready": False, "why": "지원하지 않습니다", "models": []}
 
 
+def listed(provider: str, model: str) -> bool | None:
+    """고른 모델이 공급자 목록에 아직 있나. True·False, 목록을 못 읽으면(공급자 꺼짐·키 없음) None —
+    '사라짐' 은 목록을 읽었는데 없을 때만 말한다. 목록은 catalog 와 같은 60초 캐시를 쓴다."""
+    if provider not in PROVIDERS or provider in ("auto", "hermes", "claude", "chatgpt") or not model:
+        return None
+    at, got = _CACHE.get(provider, (0.0, {}))
+    if time.time() - at > 60:
+        got = _models(provider)
+        _CACHE[provider] = (time.time(), got)
+    rows = got.get("models") or []
+    if not got.get("ready") or not rows:
+        return None
+    return model in {m.get("id") for m in rows}
+
+
+def missing_choices() -> list[dict]:
+    """저장된 보보·전체 기본 모델 가운데 공급자 목록에서 사라진 것(12-10). 화면이 설정·채팅 첫 줄에 알린다.
+    호출 쪽(lite_bobo.pick·bobo_override)은 사라진 모델을 부르지 않고 자동으로 간다."""
+    mc = config().get("model_choice") or {}
+    out = []
+    for where, label in (("bobo", "보보 대화"), ("default", "전체 기본")):
+        c = mc.get(where)
+        if isinstance(c, dict) and listed(str(c.get("provider") or ""), str(c.get("model") or "")) is False:
+            out.append({"where": where, "label": label, "provider": c["provider"], "model": c["model"]})
+    # 숨긴 공급자(Claude 플랜)를 이미 고른 곳: 바꾸지 않고 '이 판에서는 쓸 수 없음' 으로 알린다.
+    # 호출은 run 에서 멈추고 같은 문장으로 알린다(자동으로 넘기지 않는다).
+    rows = [("default", "전체 기본", mc.get("default"))]
+    rows += [(str(d), f"부서 {d}", c) for d, c in sorted((mc.get("dept") or {}).items())]
+    for where, label, c in rows:
+        if isinstance(c, dict) and hidden(str(c.get("provider") or "")):
+            out.append({"where": where, "label": label, "provider": c["provider"], "model": c.get("model") or "",
+                        "reason": "hidden", "why": HIDDEN_WHY})
+    return out
+
+
 NO_MODEL = ("지금 이 PC 에서 쓸 수 있는 모델이 없습니다. "
             "Ollama 를 설치해 모델을 하나 받거나(예: ollama pull qwen2.5:7b), 모델 설정에서 API 키나 구독 플랜을 연결해 주세요.")
 
@@ -278,6 +346,8 @@ def no_model() -> str:
 def catalog(fresh: bool = False) -> list[dict]:
     out = []
     for name, meta in PROVIDERS.items():
+        if hidden(name):
+            continue          # 공개판에서 숨긴 공급자 — 목록에 내지 않는다(개인용 스위치로 켠다)
         at, got = _CACHE.get(name, (0.0, {}))
         if fresh or time.time() - at > 60:
             got = _models(name)
@@ -448,6 +518,8 @@ def run(provider: str, model: str, messages: list[dict], extra: dict) -> Result:
     meta = PROVIDERS.get(provider)
     if meta is None or provider not in _RUN:
         raise ProviderError(f"모르는 프로바이더: {provider}")
+    if hidden(provider):
+        raise ProviderError(f"{meta['label']}: {HIDDEN_WHY}")
     if meta.get("plan"):
         st = plan_state(provider)
         if not st["enabled"]:

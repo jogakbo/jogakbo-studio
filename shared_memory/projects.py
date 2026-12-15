@@ -278,8 +278,14 @@ KINDS = ("nodata",)
 
 
 def create(idea: str, title: str = "", model_choice: dict | None = None,
-           kind: str | None = None) -> dict:
-    """아이디어 한 줄로 프로젝트를 연다. 아직 아무것도 시작하지 않는다."""
+           kind: str | None = None, dept: str | None = None) -> dict:
+    """아이디어 한 줄로 프로젝트를 연다. 아직 아무것도 시작하지 않는다.
+
+    dept 는 부서 카드의 「이 부서에 맡기기」로 들어온 일이다(12-10, 입구 하나 A안).
+    있으면 계획의 산출물을 모두 그 부서에 배정한다 — project_runner._do_plan.
+    없는 부서·오케스트레이터는 받지 않는다(그냥 보통 프로젝트가 된다)."""
+    if dept not in known_depts() or dept == ORCHESTRATOR:
+        dept = None
     row = {
         "id": "prj-" + uuid.uuid4().hex[:8],
         "title": (title or idea).strip()[:80],
@@ -296,6 +302,7 @@ def create(idea: str, title: str = "", model_choice: dict | None = None,
         "pause_reason": "",
         "model_choice": model_choice,   # {"provider","model"} · None = 위 단계를 따름
         "kind": kind if kind in KINDS else None,
+        "dept": dept,         # 맡긴 부서 · None = 오케스트레이터가 나눔
         "created_at": time.time(),
         "updated_at": time.time(),
     }

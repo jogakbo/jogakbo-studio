@@ -161,3 +161,43 @@ class Kind(unittest.TestCase):
         r = k.search_nodes("x", kind="paper,잡지")
         self.assertFalse(r["ok"])
         self.assertEqual(r["error"]["code"], "invalid_argument")
+
+
+@unittest.skipUnless(HAVE, "지식베이스 없음")
+class LineKind(unittest.TestCase):
+    """줄 단위 출처(2026-12-10): 논문 문서 안의 커뮤니티 수치는 줄 kind 가 community 여야 한다."""
+
+    POCKET = "references/pocketrl-rlvr-single-rtx5090-2026.md"
+
+    def _row(self, path, needle):
+        body = (k.KB_PATH if hasattr(k, "KB_PATH") else k.kb.KB_PATH) / path
+        lines = body.read_text(encoding="utf-8").splitlines()
+        n = next(i + 1 for i, x in enumerate(lines) if needle in x)
+        r = k.evidence(path, [n])
+        self.assertTrue(r["ok"])
+        return r["data"]["evidence"][0]
+
+    def test_mixed_line_is_community(self):
+        e = self._row(self.POCKET, "7.3시간\"은")
+        self.assertEqual(set(e), {"path", "line", "text", "kind", "kind_from", "note"})
+        self.assertEqual((e["kind"], e["kind_from"]), ("community", "line"))
+        self.assertNotIn("〔kind:", e["text"])
+
+    def test_paper_line_stays_paper(self):
+        e = self._row(self.POCKET, "$4.71")
+        self.assertEqual((e["kind"], e["kind_from"]), ("paper", "doc"))
+
+    def test_table_row_tag(self):
+        e = self._row("references/qwen4-35b-a3b-release.md", "AICrier(2차 기사")
+        self.assertEqual(e["kind"], "news")
+        self.assertTrue(e["text"].endswith("|"))
+
+    def test_read_node_lists_odd_lines(self):
+        d = k.read_node(self.POCKET)["data"]
+        self.assertEqual(d["doc_kind"], "paper")
+        self.assertIn("community", {x["kind"] for x in d["line_kinds"]})
+
+    def test_citation_carries_kind(self):
+        d = k.resolve_citation(self.POCKET, "게시글 쪽 표현이고 논문 수치가 아니다")["data"]
+        self.assertTrue(d["found"])
+        self.assertEqual(d["evidence"][0]["kind"], "community")

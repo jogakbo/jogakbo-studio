@@ -271,14 +271,14 @@ export default function SetupModal({ onClose, onOpenModels, onFinished }: Props)
                   </button>
                   <button className="su-card" disabled={busy}
                           onClick={() => void finish(() => openDelegate(firstTpl))}>
-                    <b>예제 프로젝트 맡기기</b><span>「{firstTpl.label}」 지시가 채워집니다. 결재함의 착수 승인을 눌러야 부서가 움직입니다.</span>
+                    <b>예제 프로젝트 맡기기</b><span>「{firstTpl.label}」 지시가 채워집니다. 결재함의 착수 승인을 눌러야 부서가 움직입니다. 다음부터는 맨 위 「＋ 새 프로젝트」로 맡깁니다.</span>
                   </button>
                 </div>
                 <details className="su-more">
                   <summary>더 하기: 보보에 도구 붙이기(Hermes) {st.hermes ? '— 연결됨' : ''}</summary>
                   <p>{st.hermes
                     ? 'Hermes 키를 찾았습니다. 보보가 웹 검색, 문서 읽기, 메신저(텔레그램·디스코드)를 씁니다.'
-                    : '지금 보보는 가벼운 보보입니다: 대화와 위키 근거는 되지만 웹 검색·웹 읽기·메신저는 쓰지 않습니다. Hermes 를 설치하면 이것들이 됩니다.'}
+                    : '지금 보보는 기본 보보입니다: 대화와 위키 근거는 되지만 웹 검색·웹 읽기·메신저는 쓰지 않습니다. Hermes 를 설치하면 이것들이 됩니다.'}
                     {' '}<button className="su-link" onClick={() => openHelp('hermes')}>도움말: 보보에 도구 붙이기</button></p>
                 </details>
               </>

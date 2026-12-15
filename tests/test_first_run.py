@@ -106,7 +106,10 @@ class NoModel(unittest.TestCase):
             providers._get = lambda url, headers=None: {"models": [{"name": "qwen2.5:7b"}, {"name": "bge-m3", "size": 1e9}]}
             got = providers._models("ollama")
             self.assertTrue(got["ready"])
-            self.assertEqual([m["id"] for m in got["models"]], ["qwen2.5:7b"])
+            # 대화용이 아닌 모델은 목록에 남되 고를 수 없고 이유가 붙는다(12-10, ollama_fit)
+            self.assertEqual([m["id"] for m in got["models"] if m["available"]], ["qwen2.5:7b"])
+            bge = next(m for m in got["models"] if m["id"] == "bge-m3")
+            self.assertIn("대화용 아님", bge["why"])
         finally:
             providers._get = saved
 

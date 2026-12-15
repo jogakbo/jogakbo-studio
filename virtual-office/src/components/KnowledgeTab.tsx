@@ -37,7 +37,7 @@ import AssistantFace from './AssistantFace';
 import { MathBlock, MathInline, takeMathBlock } from './MathText';
 import Icon from './Icon';
 import KbAddModal from './KbAddModal';
-import { KB_ADD_EVENT, KB_ADD_FLAG } from '../kbAdd';
+import { KB_ADD_EVENT, KB_ADD_FLAG, KB_OPEN_EVENT, KB_OPEN_PATH } from '../kbAdd';
 import {
   api,
   kbTreeCached,
@@ -906,6 +906,18 @@ export default function KnowledgeTab() {
     setDoc(await api.knowledgeDoc(path));
     setBusy(false);
   }, [tree, writeHash]);
+  // 채팅의 링크 결과 카드 [열기] (12-11): App 이 탭을 넘기고 경로를 남긴다. 새 문서라 트리부터 다시 읽는다.
+  useEffect(() => {
+    const go = () => {
+      const p = sessionStorage.getItem(KB_OPEN_PATH);
+      if (!p) return;
+      sessionStorage.removeItem(KB_OPEN_PATH);
+      void api.knowledgeTree().then(t => { setTree(t); void openPath(p); });
+    };
+    go();
+    window.addEventListener(KB_OPEN_EVENT, go);
+    return () => window.removeEventListener(KB_OPEN_EVENT, go);
+  }, [openPath]);
 
   /* 주소에 적힌 문서를 연다 — 새로고침·링크로 들어왔을 때.
    *

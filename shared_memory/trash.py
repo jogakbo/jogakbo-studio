@@ -346,6 +346,13 @@ def restore(ids: list[str] | None) -> tuple[list[dict], list[str]]:
                     fails.append(f"{e['id']}: 휴지통에 부서 폴더가 없습니다")
                     keep.append(e)
                     continue
+                # 되살릴 때도 부서 수 한도를 지킨다(12-10). 만들기만 막으면 「없애기 → 새로 만들기
+                # → 되살리기」로 한도를 넘었다. 휴지통 항목은 그대로 둔다 — 부서 하나를 줄이면 되살릴 수 있다.
+                if sum(1 for d in departments.listing() if not d["system"]) >= departments.MAX_DEPTS:
+                    fails.append(f"{e.get('title') or e['id']}: 부서는 오케스트레이션부 말고 "
+                                 f"{departments.MAX_DEPTS}개까지 둘 수 있습니다. 부서 하나를 정리한 뒤 되살리세요")
+                    keep.append(e)
+                    continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), str(dest))
                 shutil.rmtree(DIR / e["id"], ignore_errors=True)
