@@ -75,11 +75,11 @@ _ROUTER_KEY_FILES = [
     _FREELLMAPI_DIR / "freellmapi.log",
 ]
 
-_ollama_raw = os.environ.get("OLLAMA_BASE_URL") or os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+_ollama_raw = os.environ.get("OLLAMA_BASE_URL") or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 if _ollama_raw and not _ollama_raw.startswith("http"):
-    OLLAMA_BASE_URL = "http://localhost:11434"
+    OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 else:
-    OLLAMA_BASE_URL = _ollama_raw or "http://localhost:11434"
+    OLLAMA_BASE_URL = _ollama_raw or "http://127.0.0.1:11434"
 # MT_OLLAMA=off: 로컬 모델을 쓰지 않는다(띄우지도 않음). 로컬 없는 PC 를 이 PC 에서 재현하는 데도 쓴다.
 OLLAMA_OFF = os.environ.get("MT_OLLAMA", "").strip().lower() in ("off", "0", "no", "false")
 if OLLAMA_OFF:

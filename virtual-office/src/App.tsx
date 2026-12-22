@@ -434,6 +434,10 @@ function MainScreen() {
   }, []);
   const [backendOk,   setBackendOk]   = useState(false);
   const [healthDetail, setHealthDetail] = useState<HealthStatus | null>(null);
+  /** 상태를 한 번이라도 물어봤는가. 그 전에는 '점검 필요' 가 아니라 '확인 중' 이다 —
+   *  켤 때마다 멀쩡한 서버를 두고 연결할 수 없다고 적었다(12-22). */
+  const [healthKnown, setHealthKnown] = useState(false);
+  const healthWhy = !healthKnown ? '확인 중' : healthDetail ? '' : '서버가 응답하지 않아 확인하지 못했습니다';
   const [taskList,     setTaskList]   = useState<TaskItem[]>([]);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const [notifDetail, setNotifDetail] = useState<{ title: string; text: string } | null>(null);
@@ -574,6 +578,7 @@ function MainScreen() {
     document.title = `${waitTotal > 0 ? `(${waitTotal}) ` : ''}조각보 · ${where}`;
   }, [waitTotal, activeTab]);
   const [ceoProjectList, setCeoProjectList] = useState<ProjectRow[]>([]);
+  const [projectsKnown, setProjectsKnown] = useState(false);   // 읽기 전에 '없습니다' 라고 적지 않으려고
   /* 카드를 눌렀을 때 '그것' 이 열리게 하는 표식. 예전에는 결재 카드는 아무
    * 반응이 없었고, 프로젝트 카드는 셋 다 똑같이 프로젝트 탭만 열어서 어느
    * 카드를 눌러도 같은 화면이 나왔다. */
@@ -746,7 +751,7 @@ function MainScreen() {
             return [n, ...prev];
           });
         }
-      }).catch(() => { setBackendOk(false); setHealthDetail(null); });
+      }).catch(() => { setBackendOk(false); setHealthDetail(null); }).finally(() => setHealthKnown(true));
     fetchAgents(); fetchHealth(); refreshTasks();
     const t  = pollInterval(() => setTime(nowStr()), 30000);
     const ag = pollInterval(fetchAgents, 15000);
@@ -932,6 +937,7 @@ function MainScreen() {
       setCeoApprovals((a?.items ?? []).filter(
         r => (r.status ?? 'pending') === 'pending'));
       setCeoProjectList(p?.projects ?? []);
+      if (p?.projects) setProjectsKnown(true);
     };
     void tick();
     const t = pollInterval(() => { void tick(); }, 15000);
@@ -1376,25 +1382,25 @@ function MainScreen() {
         <div className="hs-service-status">
           {([
             ['서버',      backendOk,                                 '연결됨',  C.primary,
-             '백엔드(9000)에 연결할 수 없습니다'],
+             healthKnown ? '백엔드(9000)에 연결할 수 없습니다' : '확인 중'],
             ['AI 모델',   healthDetail?.vllm?.ok ?? false,           '정상',    C.primary,
-             healthDetail?.vllm?.error || 'Ollama(11434) 응답 없음'],
+             healthWhy || healthDetail?.vllm?.error || 'Ollama(11434) 응답 없음'],
             ['지식 베이스', healthDetail?.knowledge_base?.ok ?? false, '동기화',  C.primary,
-             healthDetail?.knowledge_base?.error || '위키 경로를 찾을 수 없습니다'],
+             healthWhy || healthDetail?.knowledge_base?.error || '위키 경로를 찾을 수 없습니다'],
           ] as [string, boolean, string, string, string][]).map(([label, ok, okTxt, color, errTxt]) => (
             <div
               key={label}
-              className={`hs-svc-item ${ok ? '' : 'down'}`}
+              className={`hs-svc-item ${ok || !healthKnown ? '' : 'down'}`}
               title={ok ? `${label}: ${okTxt}` : `${label}: ${errTxt}`}
             >
               <span
                 className="hs-svc-dot"
                 style={ok
                   ? { background: color }
-                  : undefined}
+                  : healthKnown ? undefined : { background: 'var(--muted2)' }}
               />
               <span className="hs-svc-label">{label}</span>
-              {!ok && <span className="hs-svc-err">점검 필요</span>}
+              {!ok && healthKnown && <span className="hs-svc-err">점검 필요</span>}
             </div>
           ))}
         </div>
@@ -1828,10 +1834,11 @@ function MainScreen() {
           <div className="hs-status-section">
             {(() => {
               const checks: [string, boolean, string, string][] = [
-                ['백엔드',   backendOk,                  '연결됨', '미연결'],
+                ['백엔드',   backendOk,                  '연결됨', healthKnown ? '미연결' : '확인 중'],
                 ['AI 모델',  healthDetail?.vllm?.ok ?? false, '정상',
-                 healthDetail?.vllm?.error ? (healthDetail.vllm.error.startsWith('쓸 수 있는 모델이 없') ? '쓸 모델 없음' : 'Ollama 미연결') : '확인 중'],
-                ['지식 베이스', healthDetail?.knowledge_base?.ok ?? false, '동기화됨', '경로 오류'],
+                 !healthDetail ? (healthKnown ? '확인 못 함' : '확인 중') : healthDetail.vllm?.error ? (healthDetail.vllm.error.startsWith('쓸 수 있는 모델이 없') ? '쓸 모델 없음' : 'Ollama 미연결') : '확인 중'],
+                ['지식 베이스', healthDetail?.knowledge_base?.ok ?? false, '동기화됨',
+                 !healthDetail ? (healthKnown ? '확인 못 함' : '확인 중') : '경로 오류'],
                 // 보보를 넣는다. 메인 채팅의 **기본 상대**인데 이 줄만
                 // 없었다 — 게이트웨이가 꺼져 있어도 현황판은 전부 초록이라,
                 // 사장님은 메시지를 보내고 나서야 안 된다는 걸 알았다(실측).
@@ -1844,9 +1851,9 @@ function MainScreen() {
                 <>
                   {bad.map(([label, , , errTxt]) => (
                     <div key={label} className="hs-status-row">
-                      <span className="hs-dot red" />
+                      <span className={`hs-dot ${errTxt === '확인 중' ? 'gray' : 'red'}`} />
                       <span className="hs-status-label">{label}</span>
-                      <span className="hs-status-badge err">{errTxt}</span>
+                      <span className={`hs-status-badge ${errTxt === '확인 중' ? '' : 'err'}`}>{errTxt}</span>
                     </div>
                   ))}
                   {good.length > 0 && (
@@ -1921,7 +1928,10 @@ function MainScreen() {
             ];
             const live = ceoProjectList.filter(p => p.status !== 'cancelled');
             const counted = groups.map(([lbl, cls, f]) => [lbl, cls, live.filter(p => f(p.status)).length] as [string, string, number]);
-            const recent = [...live].sort((a, b) => (b.updated_at ?? b.created_at) - (a.updated_at ?? a.created_at)).slice(0, 5);
+            const recent = [...live].sort((a, b) => (b.updated_at ?? b.created_at) - (a.updated_at ?? a.created_at))
+              // 끝난 지 한 달 넘은 것은 「전체 보기」에서 본다
+              .filter(p => p.status !== 'done' || (p.updated_at ?? p.created_at) * 1000 > Date.now() - 30 * 86400_000)
+              .slice(0, 5);
             const clsOf = (s: string) => groups.find(g => g[2](s))?.[1] ?? 'muted';
             return (
               <>
@@ -1930,7 +1940,7 @@ function MainScreen() {
                   <button className="hs-section-link" onClick={() => setActiveTab('projects')}>전체 보기</button>
                 </div>
                 {live.length === 0 ? (
-                  <p className="hs-side-empty">아직 프로젝트가 없습니다. 맨 위 「＋ 새 프로젝트」로 시작합니다.</p>
+                  <p className="hs-side-empty">{projectsKnown ? '아직 프로젝트가 없습니다. 맨 위 「＋ 새 프로젝트」로 시작합니다.' : '불러오는 중…'}</p>
                 ) : (
                   <>
                     {/* 상태가 한 가지뿐이면 띠는 한 색 막대일 뿐이라 그리지 않는다 */}
@@ -1945,6 +1955,7 @@ function MainScreen() {
                       ))}
                     </div>
                     <div className="hs-pj-list">
+                      {recent.length === 0 && <p className="hs-side-empty">최근 30일 안에 끝나거나 진행 중인 프로젝트가 없습니다.</p>}
                       {recent.map(p => {
                         const total = p.plan?.deliverables?.length ?? 0;
                         const doneN = p.status === 'done' ? total : Math.min(p.cursor ?? 0, total);

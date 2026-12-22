@@ -141,6 +141,9 @@ export default function SarangbangTab({ notify }: Props) {
   };
 
   const newRoom = async () => {
+    // 아직 한마디도 없는 방이 있으면 그 방을 연다. 누를 때마다 빈 「새 대화」가 쌓였다.
+    const blank = rooms.find(x => x.count === 0 && !x.busy);
+    if (blank) { setOpenId(blank.id); setPanel(false); return; }
     const r = await sb.newRoom();
     if (r && !r.error) { setOpenId(r.id); setRoom(r); void loadRooms(); }
     else notify('error', r?.error ?? '방을 만들지 못했습니다');

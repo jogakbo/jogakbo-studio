@@ -19,11 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-이 저장소의 오피스 픽셀 아트(캐릭터 · 가구 · 바닥 · 벽 · 깔개)는 2026-12-09부터
-모두 scripts/gen_characters.py · scripts/gen_office.py 가 코드로 그린 것이며 위 MIT
-라이선스를 따릅니다. 스프라이트 규격은 pixel-agents(MIT, Copyright (c) 2026
-Pablo De Lucca)를 따랐고, 그 기록은
-virtual-office/public/assets/office/ATTRIBUTION.md 에 있습니다.

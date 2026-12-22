@@ -623,7 +623,7 @@ Content-Type: application/json
 원인: OLLAMA_HOST 환경변수가 "0.0.0.0" (http:// 없음)
 확인: $env:OLLAMA_HOST
 해결: 코드 자동 보정됨 (bridge/agent_dispatcher.py 수정 완료)
-      또는: $env:OLLAMA_HOST = "http://localhost:11434"
+      또는: $env:OLLAMA_HOST = "http://127.0.0.1:11434"
 ```
 
 ### ❌ 에이전트 0명 로드됨

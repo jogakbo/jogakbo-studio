@@ -454,7 +454,7 @@ function KbSidebar({ tree, cur, onPick, onAdd, reveal }: SideProps) {
   }, [reveal]);
   // 본문 검색은 서버가 한다. 제목 필터와 **다른 일**이라 따로 둔다 —
   // 제목에 없는 말이 본문에 있는 경우가 논문에서는 대부분이다.
-  const [deep, setDeep] = useState<{ q: string; hits: string[] } | null>(null);
+  const [deep, setDeep] = useState<{ q: string; hits: string[]; error?: string } | null>(null);
   const [deepBusy, setDeepBusy] = useState(false);
 
   // 처음에는 **전부 접는다.** 앞 세 폴더를 펴 두었더니 개념 55건이 그대로
@@ -473,12 +473,18 @@ function KbSidebar({ tree, cur, onPick, onAdd, reveal }: SideProps) {
       .map(f => ({
         ...f,
         files: f.files.filter(x =>
-          (!needle || x.title.toLowerCase().includes(needle)
-                   || x.name.toLowerCase().includes(needle))
-          && (!hit || hit.has(x.path))),
+          // 본문까지 찾았으면 제목에 있거나 본문에 있는 것. 전에는 둘 다여야 해서
+          // 본문에서 찾은 문서가 제목에 그 말이 없다는 이유로 빠졌다.
+          !needle || x.title.toLowerCase().includes(needle)
+                  || x.name.toLowerCase().includes(needle)
+                  || !!hit?.has(x.path)),
       }))
       .filter(f => f.files.length > 0);
   }, [tree, needle, deep]);
+
+  // 찾는 중이 아닐 때 맨 위에 보이는 최근 문서. 폴더를 열지 않고 바로 들어가는 길이다.
+  const recent = useMemo<KbFile[]>(() =>
+    (tree?.folders ?? []).flatMap(f => f.files).sort((a, b) => b.mtime - a.mtime).slice(0, 8), [tree]);
 
   const shown = folders.reduce((a, f) => a + f.files.length, 0);
 
@@ -499,9 +505,7 @@ function KbSidebar({ tree, cur, onPick, onAdd, reveal }: SideProps) {
     setDeepBusy(true);
     const r = await api.knowledgeSearch(term);
     setDeepBusy(false);
-    // search() 는 폴더 순서대로 limit 을 채워 끊는다(알려진 결함, 서버 주석
-    // 참고). 그래서 "본문 검색 결과 없음" 이 아니라 **몇 건 찾았는지**를
-    // 보여 준다 — 뒤쪽 폴더가 안 나올 수 있다는 것을 숨기지 않는다.
+    if (!r || r.error) { setDeep({ q: term, hits: [], error: r?.error ?? '서버에 닿지 않았습니다' }); return; }
     const hits = (r?.hits ?? []).map(h => (h.node.endsWith('.md') ? h.node : `${h.node}.md`));
     setDeep({ q: term, hits: Array.from(new Set(hits)) });
   }, [q]);
@@ -511,7 +515,7 @@ function KbSidebar({ tree, cur, onPick, onAdd, reveal }: SideProps) {
       <div className="kb-search">
         <input
           className="kb-search-input"
-          placeholder="제목 검색…"
+          placeholder="제목 검색, Enter 로 본문까지"
           value={q}
           onChange={e => { setQ(e.target.value); if (deep) setDeep(null); }}
           onKeyDown={e => { if (e.key === 'Enter') void runDeep(); }}
@@ -524,8 +528,8 @@ function KbSidebar({ tree, cur, onPick, onAdd, reveal }: SideProps) {
       <div className="kb-search-row">
         <button className="kb-deep-btn" onClick={() => void runDeep()}
                 disabled={!q.trim() || deepBusy}
-                title="제목이 아니라 본문에서 찾습니다">
-          {deepBusy ? '본문 찾는 중…' : '본문 검색'}
+                title="제목과 본문에서 함께 찾습니다">
+          {deepBusy ? '본문 찾는 중…' : '본문까지 찾기'}
         </button>
         <span className="kb-side-count">
           {tree ? `${shown} / ${tree.total}건` : '…'}
@@ -540,10 +544,9 @@ function KbSidebar({ tree, cur, onPick, onAdd, reveal }: SideProps) {
       )}
       {deep && (
         <div className="kb-deep-note">
-          본문에 <b>{deep.q}</b> → {deep.hits.length}건
-          {/* 서버 search() 의 limit 이 폴더 순서를 편든다. 모른 채 "없다" 고
-              믿게 하지 않는다. */}
-          <span> · 앞쪽 폴더부터 최대 50건만 봅니다</span>
+          {deep.error
+            ? <>본문을 찾지 못했습니다. {deep.error}</>
+            : <>본문에 <b>{deep.q}</b>: {deep.hits.length}건 <span>· 제목에만 있는 문서도 함께 보입니다</span></>}
         </div>
       )}
 
@@ -554,6 +557,18 @@ function KbSidebar({ tree, cur, onPick, onAdd, reveal }: SideProps) {
         )}
         {tree?.available && folders.length === 0 && (
           <div className="kb-side-empty">{tree.total === 0 ? '아직 문서가 없습니다' : '찾는 것이 없습니다'}</div>
+        )}
+        {!needle && !deep && recent.length > 0 && (
+          <section className="kb-folder">
+            <button className={`kb-folder-head ${open['#recent'] ?? true ? 'open' : ''}`}
+                    onClick={() => setOpen(o => ({ ...o, '#recent': !(o['#recent'] ?? true) }))}
+                    title="이 PC 에서 가장 최근에 바뀐 문서">
+              <span className="kb-caret" aria-hidden="true">{open['#recent'] ?? true ? '▾' : '▸'}</span>
+              <span className="kb-folder-name">최근 바뀐 것</span>
+              <span className="kb-folder-n">{recent.length}</span>
+            </button>
+            {(open['#recent'] ?? true) && <div className="kb-files">{recent.map(fileRow)}</div>}
+          </section>
         )}
         {folders.map(f => {
           const isOpen = needle || deep ? true : (open[f.path] ?? false);

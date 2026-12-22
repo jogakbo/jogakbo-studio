@@ -21,6 +21,13 @@
 > 밖에서 써야 한다면 접근 열쇠(`MYUNGTECH_ACCESS_KEY`)를 정하고 터널로 여는
 > [외부 접속 안내](docs/REMOTE_ACCESS.md)를 따르세요.
 
+> **In English:** Jogakbo Studio is a personal knowledge and research AI that runs on your own PC with
+> local models (Ollama). A program checks the citations, figures and "not found" claims in its answers
+> against your wiki. Cloud models are optional and use your own keys. The interface and docs are in
+> Korean. MIT licensed.
+
+보안 문제를 찾으셨다면 [SECURITY.md](SECURITY.md) 를 봐 주세요.
+
 ## 사랑방과 프로젝트
 
 둘 다 여러 에이전트가 함께하지만 쓰임이 다릅니다. **사랑방은 생각을 나누는 곳**, **프로젝트는 일을 맡겨 결과물을 받는 곳**입니다.
@@ -260,7 +267,7 @@ runtime_config.json    공통 두뇌 등 이 PC 의 선택 (git 에 올리지 �
 | 키 | 쓰임 |
 |---|---|
 | `GRAPHRAG_KB_PATH` | 위키 저장소 경로 |
-| `OLLAMA_BASE_URL` | 기본 `http://localhost:11434` |
+| `OLLAMA_BASE_URL` | 기본 `http://127.0.0.1:11434` |
 | `OPENROUTER_API_KEY` | 라우터가 없을 때의 클라우드 폴백 |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | 텔레그램 알림 |
 | `GITHUB_TOKEN`, `HUGGINGFACE_TOKEN` | 위키 동기화 · 모델 업로드 |
@@ -268,7 +275,7 @@ runtime_config.json    공통 두뇌 등 이 PC 의 선택 (git 에 올리지 �
 
 ## 라이선스
 
-MIT — [LICENSE](LICENSE) 를 보세요.
+MIT — [LICENSE](LICENSE) 를 보세요. 픽셀 아트의 출처는 [NOTICE](NOTICE) 에 있습니다.
 
 오피스 픽셀 아트(한복 캐릭터 28종, 한옥 사무실)는 `scripts/gen_characters.py`·`scripts/gen_office.py` 가
 코드로 그린 것이고 저장소와 같은 MIT 입니다. 스프라이트 규격은 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)(MIT)를

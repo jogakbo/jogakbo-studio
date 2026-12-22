@@ -851,7 +851,7 @@ except Exception:  # noqa: BLE001
     longterm = None
 
 def _detect_ollama_host() -> str:
-    """환경변수 > localhost > WSL gateway IP 순서로 Ollama 엔드포인트 자동 감지."""
+    """환경변수 > 127.0.0.1 > WSL gateway IP 순서로 Ollama 엔드포인트 자동 감지."""
     if os.environ.get("MT_OLLAMA", "").strip().lower() in ("off", "0", "no", "false"):
         print("[server] MT_OLLAMA=off: 로컬 모델을 쓰지 않습니다")
         return "http://127.0.0.1:9"
@@ -859,7 +859,7 @@ def _detect_ollama_host() -> str:
     env_host = os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_BASE_URL")
     if env_host:
         candidates.append(env_host)
-    candidates += ["http://localhost:11434"]
+    candidates += ["http://127.0.0.1:11434"]
     # WSL2 Windows 호스트 IP 자동 감지
     try:
         with open("/etc/resolv.conf", encoding="utf-8") as f:
@@ -2978,7 +2978,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/knowledge/search":
             q = (parse_qs(parsed.query).get("q") or [""])[0]
             try:
-                hits = knowledge_base.search(q) if q else []
+                hits = knowledge_base.search_docs(q)
                 _json_resp(self, 200, {"query": q,
                                        "hits": [{"node": n, "line": ln} for n, ln in hits]})
             except Exception as e:

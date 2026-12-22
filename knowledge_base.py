@@ -281,6 +281,29 @@ def search(pattern: str, *, limit: int = 50) -> list[tuple[str, str]]:
     return hits
 
 
+def search_docs(pattern: str) -> list[tuple[str, str]]:
+    """본문에 pattern 이 든 문서를 **모두**, 문서마다 처음 맞은 줄 하나로 돌려준다(화면의 본문 검색용).
+
+    search() 는 줄을 세어 50줄에서 끊으므로 "PPO" 가 511건에 있어도 14건만 나왔다(12-22 실측).
+    전부 훑어도 1,400건에 0.5초라 자르지 않는다.
+    """
+    _require()
+    needle = pattern.strip().lower()
+    if not needle:
+        return []
+    hits: list[tuple[str, str]] = []
+    for cat in search_dirs():
+        for p in sorted((KB_PATH / cat).glob("*.md")):
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            line = next((ln for ln in text.splitlines() if needle in ln.lower()), None)
+            if line is not None:
+                hits.append((f"{cat}/{p.stem}", line.strip()))
+    return hits
+
+
 # ---------------------------------------------------------------------------
 # GraphRAG — 그래프 순회 기반 검색
 # ---------------------------------------------------------------------------
@@ -725,6 +748,8 @@ _STOPWORDS = {
     "내용", "자료", "방법", "사용", "그리고", "하지만", "그런", "이런",
     "하나", "한다", "된다", "이다", "에서", "으로", "에게", "까지",
     "논문", "문서", "개념", "정보",
+    # "온톨로지를 자동으로 만드는 논문" 에 "자동" 하나 맞은 텔레그램 발송 스크립트가 1위였다(12-22)
+    "자동", "자동으로", "만드는", "만드",
     "the", "and", "for", "with", "about", "into", "from", "this", "that",
     "does", "can", "are", "was", "were", "has", "have", "its", "but",
 }

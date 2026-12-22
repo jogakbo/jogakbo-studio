@@ -55,12 +55,12 @@ def _ollama_base() -> str:
     실패를 조용히 삼키도록 돼 있어 **그냥 임베딩이 꺼진 것처럼 보인다.**
 
     agent_dispatcher.py 가 같은 함정을 이미 밟고 같은 방식으로 막아 뒀다
-    (스킴이 없으면 localhost 로). 같은 규칙을 쓴다.
+    (스킴이 없으면 127.0.0.1 로). 같은 규칙을 쓴다.
     """
     raw = (os.environ.get("OLLAMA_BASE_URL")
            or os.environ.get("OLLAMA_HOST") or "").strip().rstrip("/")
     if not raw or not raw.startswith("http"):
-        return "http://localhost:11434"
+        return "http://127.0.0.1:11434"   # localhost 는 Windows 에서 ::1 을 먼저 두드려 2초 늦다(12-22 실측 2.07초 대 0.01초)
     return raw
 
 

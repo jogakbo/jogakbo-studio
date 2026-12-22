@@ -696,7 +696,7 @@ export const api = {
   knowledgePull: () =>
     safeJson<KnowledgeStatus>(fetch(`${API_BASE}/knowledge/pull`, { method: 'POST' })),
   knowledgeSearch: (q: string) =>
-    safeJson<{ query: string; hits: KnowledgeHit[] }>(
+    safeJson<{ query: string; hits: KnowledgeHit[]; error?: string }>(
       fetch(`${API_BASE}/knowledge/search?q=${encodeURIComponent(q)}`)
     ),
   knowledgeRead: (slug: string) =>
