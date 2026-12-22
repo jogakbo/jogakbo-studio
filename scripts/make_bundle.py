@@ -22,6 +22,7 @@ EXCLUDE_FILE = {"kb_eval_baseline.json", "experiments.json", "project-log-histor
                 "START.bat", "RESTART.bat", "STOP.bat", "STATUS.bat", "AUTOSTART.bat", "REMOTE.bat",
                 "CONNECT_AI_BENCHMARK.md",
                 "scripts/playground/run-cloud.cmd", "scripts/playground/register-cloud-test.ps1",   # 이 PC 의 경로·예약
+                "scripts/cron_dept_eval.cmd", "shared_memory/schedules.py",          # 이 PC 의 예약 작업
                 "scripts/install_services.sh"}                       # 위 systemd 단위를 까는 스크립트
 
 

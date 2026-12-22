@@ -277,7 +277,8 @@ export default function NotesTab() {
 
       <TrashUndoBar undo={undo} onRestored={() => void load()} />
 
-      {err && <div className="nt-err" onClick={() => setErr('')}>{err} — 눌러서 닫기</div>}
+      {err && <div className="nt-err" role="button" tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setErr(''); } }} onClick={() => setErr('')}>{err} — 눌러서 닫기</div>}
 
       {/* 에이전트가 올린 것. 전에는 관리 탭 '태스크 보드' 에만 있었다.
           노트와 한 목록에 섞지 않는다 — 노트는 제목·본문·꼬리표가 있는

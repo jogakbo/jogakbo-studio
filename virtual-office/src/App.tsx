@@ -1350,7 +1350,7 @@ function MainScreen() {
         {/* 모바일 햄버거 버튼 */}
         <button
           className="hs-burger-btn"
-          title="메뉴"
+          title="이동 메뉴"
           // 폰에서는 **이동 드로어**를 연다. 기존 사이드바는 메인 탭
           // 안에만 렌더돼서, 다른 네 탭에서는 눌러도 아무 일이 없었다.
           onClick={() => (isMobile ? setNavOpen(v => !v) : setShowSidebar(v => !v))}
@@ -1412,6 +1412,7 @@ function MainScreen() {
                : cycleStatus === 'waiting'
                  ? `${say('사장님')} 손이 필요한 것 ${waitTotal}건 — ${waitParts.join(' + ') || '없음'}`
                : '새 프로젝트를 시작합니다'}
+          aria-label={cycleStatus === 'executing' || cycleStatus === 'waiting' ? undefined : '새 프로젝트'}
           // 결재든 멈춘 프로젝트든 **둘 다 프로젝트 탭**에 있다. 할 일이 없을 때는
           // 일을 맡기는 **유일한 입구**다(12-10, A안) — 맡기기 창을 바로 연다.
           onClick={() => (cycleStatus === 'executing' || cycleStatus === 'waiting'
@@ -1428,7 +1429,7 @@ function MainScreen() {
                   <span className="hs-start-sub">{waitParts.join(' + ')}</span>
                 )}
               </>
-            : '＋ 새 프로젝트'}
+            : <>＋<span className="hs-start-word">&nbsp;새 프로젝트</span></>}
         </button>
         {/* 위 버튼이 진행·결재 상태를 말하는 동안에도 입구는 늘 있어야 한다. */}
         {(cycleStatus === 'executing' || cycleStatus === 'waiting') && (
@@ -1482,7 +1483,7 @@ function MainScreen() {
           <button
             className={`hs-grid-menu-btn ${showGridMenu ? 'open' : ''}`}
             onClick={() => setShowGridMenu(v => !v)}
-            title="메뉴"
+            title="전체 메뉴"
           >
             <span className="hs-grid-dots">
               {Array.from({ length: 9 }).map((_, i) => (
@@ -2511,7 +2512,8 @@ function MainScreen() {
       {/* 상단 우측 실시간 알림 토스트 */}
       {recentNotif && (
         <div className="nb-toast-wrap">
-          <div className={`nb-toast nb-toast-${recentNotif.type}`} onClick={() => { recentNotif.link?.(); setRecentNotif(null); setShowNotifications(true); }}>
+          <div className={`nb-toast nb-toast-${recentNotif.type}`} role="button" tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); recentNotif.link?.(); setRecentNotif(null); setShowNotifications(true); } }} onClick={() => { recentNotif.link?.(); setRecentNotif(null); setShowNotifications(true); }}>
             <span className="nb-toast-icon">
               <Icon name={({ info: 'info', success: 'check', warning: 'alert', error: 'close' } as const)[recentNotif.type]} size={15} />
             </span>

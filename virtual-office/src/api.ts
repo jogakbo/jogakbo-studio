@@ -82,6 +82,17 @@ export interface TrashItem {
 let _kbTreeLast: KbTree | null = null;
 export const kbTreeCached = (): KbTree | null => _kbTreeLast;
 
+export type ScheduleVerdict = '정상' | '실패' | '멈춤' | '주의' | '꺼짐' | '감시 밖' | '모름';
+export interface ScheduleTask {
+  name: string; state: string; enabled: boolean; next: string; last: string;
+  toggle: boolean; verdict: ScheduleVerdict; health: string;
+}
+export interface ScheduleList {
+  tasks: ScheduleTask[];
+  other: { name: string; verdict: ScheduleVerdict; line: string }[];
+  errors: string[];
+}
+
 async function safeJson<T>(p: Promise<Response>): Promise<T | null> {
   try {
     const r = await p;
@@ -160,6 +171,20 @@ export interface KbAddResult {
 }
 export interface KbExamples { total: number; added: number }
 
+/** 노트 앱(Obsidian) 가져오기(12-21, kb_import). 미리 보기는 아무것도 쓰지 않는다. */
+export interface KbImportPreview {
+  name: string; source: string; rejected: string; notes: number; assets: number;
+  skipped: { path: string; why: string }[]; skipped_count: number;
+  same_as_kb: { path: string; existing: string }[]; same_as_kb_count: number;
+  slug_in_kb: { path: string; existing: string }[]; slug_in_kb_count: number;
+  broken_links: { note: string; target: string }[]; broken_links_count: number;
+}
+export interface KbImportResult {
+  ok: boolean; error?: string; preview?: KbImportPreview;
+  path?: string; notes?: number; assets?: number; broken_links?: number;
+}
+export interface KbImportEntry { name: string; source?: string; imported_at?: string; notes?: number; assets?: number }
+
 /** 링크 위키화(12-11, kb_link). 링크마다 진행 단계와 결과. */
 export type KbLinkStage = 'queued' | 'reading' | 'writing' | 'finished';
 export type KbLinkStatus = '' | 'done' | 'exists' | 'unreadable' | 'waiting' | 'failed' | 'duplicate';
@@ -169,7 +194,7 @@ export interface KbLinkItem {
 }
 export interface KbLinkJob { id: string; created: number; finished: number | null; model?: string; items: KbLinkItem[] }
 
-export type KbOrigin ='node' | 'reference' | 'experience' | 'injected' | 'unknown';
+export type KbOrigin ='node' | 'reference' | 'experience' | 'injected' | 'imported' | 'unknown';
 
 export interface KbFile {
   path: string;          // 위키 루트 기준 상대경로 (예: concepts/ppo.md)
@@ -632,7 +657,7 @@ export const sb = {
 };
 
 export const api = {
-  health: () => safeJson<{ status: string; redis: string; vllm: string }>(fetch(`${API_BASE}/health`)),
+  health: () => safeJson<{ status: string; redis: string; vllm: string; schedules?: boolean }>(fetch(`${API_BASE}/health`)),
   listAgents: () => safeJson<{ total: number; agents: AgentSummary[] }>(fetch(`${API_BASE}/agents`))
     .then(d => { if (d?.agents) setAgentAvatars(d.agents); return d; }),
   getAgent: (id: string) => safeJson<AgentDetail>(fetch(`${API_BASE}/agents/${id}`)),
@@ -729,6 +754,16 @@ export const api = {
     })).then(r => r ?? { ok: false, error: '서버 응답이 없습니다', id: '', created: 0, finished: null, items: [] }),
   kbLinkJob: (id: string) => safeJson<KbLinkJob>(fetch(`${API_BASE}/knowledge/links/${encodeURIComponent(id)}`)),
   kbLinkJobs: () => safeJson<{ jobs: KbLinkJob[] }>(fetch(`${API_BASE}/knowledge/links`)),
+  /* 노트 앱 가져오기: zip(base64) 또는 이 PC 의 폴더 경로 → raw/imports/<이름>/. apply 가 없으면 미리 보기만 */
+  kbImport: (payload: { zip?: string; filename?: string; path?: string; name?: string; apply?: boolean }) =>
+    safeJson<KbImportResult>(fetch(`${API_BASE}/knowledge/import`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    })).then(r => r ?? { ok: false, error: '서버 응답이 없습니다' }),
+  kbImports: () => safeJson<{ imports: KbImportEntry[]; local: boolean }>(fetch(`${API_BASE}/knowledge/imports`)),
+  kbImportUndo: (name: string, force = false) =>
+    safeJson<{ ok: boolean; error?: string; removed?: string }>(fetch(`${API_BASE}/knowledge/import/undo`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, force }),
+    })).then(r => r ?? { ok: false, error: '서버 응답이 없습니다' }),
   /* 예제 자료: 설치판의 docs/examples → 위키 raw/articles/example-*.md */
   knowledgeExamples: () => safeJson<KbExamples>(fetch(`${API_BASE}/knowledge/examples`)),
   knowledgeExamplesSet: (action: 'add' | 'remove') =>
@@ -1069,6 +1104,16 @@ export const api = {
       fetch(`${API_BASE}/trash/restore`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids }),
+      })),
+
+  /* 정기 작업(C7) — 판정은 secretary cron_report.health() 그대로. 켜고 끄기만. */
+  schedules: () =>
+    safeJson<ScheduleList & { error?: string }>(fetch(`${API_BASE}/schedules`)),
+  scheduleToggle: (name: string, enabled: boolean) =>
+    safeJson<{ ok: boolean; error?: string }>(
+      fetch(`${API_BASE}/schedules/toggle`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, enabled }),
       })),
 
   /* ── Phase 5: 장기기억 FT (SFT 데이터셋 + Colab 노트북) ── */

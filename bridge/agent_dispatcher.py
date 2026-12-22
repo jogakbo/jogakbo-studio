@@ -55,6 +55,7 @@ import file_proposals
 import numcheck
 import call_log
 import providers
+import dept_budget
 import user_profile
 
 try:
@@ -383,6 +384,11 @@ def call_llm(backend: str, model: str, messages: list[dict],
     row = {"provider": backend, "requested": model, "purpose": purpose, "ref": ref, "dept": dept}
     started = time.time()
     try:
+        # 부서 비용 상한(C6): 넘으면 로컬로 넘기거나, 사람이 고른 모델이면 멈춘다(dept_budget)
+        nb, nm = dept_budget.gate(dept, backend, model, dept_local_model)
+        if (nb, nm) != (backend, model):
+            backend, model = nb, nm
+            row.update(provider=backend, requested=model, fallbacks=["budget_cap"])
         res = _run_backend(backend, model, _titled(messages), extra)
     except Exception as exc:
         _CALL.row = call_log.record({**row, "ok": False, "error": exc,

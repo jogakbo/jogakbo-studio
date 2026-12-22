@@ -49,6 +49,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+import sys as _sys
+_SM = str(Path(__file__).resolve().parent.parent / "shared_memory")
+if _SM not in _sys.path:
+    _sys.path.insert(0, _SM)
+import atomic_file  # noqa: E402
+
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -109,7 +115,7 @@ def _cache_put(aid: str, rec: dict) -> None:
         d[aid] = rec
         tmp = _cache_path().with_suffix(".tmp")
         tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(_cache_path())
+        atomic_file.replace(tmp, _cache_path())
     except OSError:
         pass
 

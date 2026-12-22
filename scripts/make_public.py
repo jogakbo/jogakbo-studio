@@ -20,6 +20,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import make_bundle  # noqa: E402
 
 KEEP_ANYWAY = ("tests/",)
+# 공개본에 없는 evals/ 나 이 PC 전용 모듈(schedules.py)을 읽는 시험은 뺀다(12-15 v0.1.8)
+SKIP_TESTS = {"tests/test_truth_grade.py", "tests/test_dept_eval.py", "tests/test_schedules.py"}
 # 공개본에만 있는 파일(릴리스 작업). 원본은 scripts/public/ 아래에 둔다
 EXTRA = {"scripts/public/release.yml": ".github/workflows/release.yml",
          "scripts/public/test.yml": ".github/workflows/test.yml",   # 12-08 우분투 시험·Docker
@@ -32,9 +34,14 @@ PATTERNS = {
     "개인 메일": r"[A-Za-z0-9._%+-]+@(gmail|naver|daum|kakao)\.(com|net)",
     "비밀번호 대입": r"(?i)(password|passwd|api_key|secret)\s*[:=]\s*['\"][^'\"\s]{6,}['\"]",
 }
-ALLOW = {"jogakbo.dev@gmail.com"}          # 조각보 공용 연락처(공개용)
-# 비밀값 검사기(secrets_guard.py)가 스스로를 시험하는 가짜 값. 실제 .env 값과 겹치지 않음을 12-08 대조함
-ALLOW_FILES = {"shared_memory/secrets_guard.py"}
+# 시험용 가짜 값은 **값 하나하나** 적는다. 12-22 까지는 secrets_guard.py 파일을 통째로 건너뛰었고,
+# 그 틈으로 봇 토큰 꼴 문자열이 v0.1.8 까지 공개본에 들어갔다. 파일 단위 예외는 다시 만들지 않는다.
+ALLOW = {"jogakbo.dev@gmail.com",          # 조각보 공용 연락처(공개용)
+         "1234567890:AAexampleexampleexampleexampleexampl",
+         "sk-or-v1-abcdef0123456789abcdef0123456789abcdef",
+         'API_KEY="sk-or-v1-abcdef0123456789abcdef0123456789abcdef"',
+         "sk-test-AAAAAAAAAAAAAAAA",
+         'API_KEY="{SECRET_A}"'}
 
 
 def real_values() -> set[str]:
@@ -50,12 +57,19 @@ def real_values() -> set[str]:
                         vals.add(v)
         except OSError:
             pass
+    try:                                   # 자격 증명 저장소로 옮긴 값(C5)
+        sys.path.insert(0, str(ROOT / "shared_memory"))
+        import secret_store
+        vals |= {v for v in secret_store.scan_values() if len(v) >= 8}
+    except Exception:  # noqa: BLE001
+        pass
     return vals
 
 
 def files() -> list[str]:
     out = make_bundle.tracked()
-    return [p for p in out if (make_bundle.keep(p) or p.startswith(KEEP_ANYWAY)) and (ROOT / p).is_file()]
+    return [p for p in out if (make_bundle.keep(p) or p.startswith(KEEP_ANYWAY))
+            and p not in SKIP_TESTS and (ROOT / p).is_file()]
 
 
 def scan(dest: Path) -> list[str]:
@@ -63,8 +77,6 @@ def scan(dest: Path) -> list[str]:
     real = real_values()
     for f in dest.rglob("*"):
         if ".git" in f.parts or not f.is_file() or f.suffix in (".png", ".jpg", ".webp", ".ico", ".gif", ".woff2", ".pdf"):
-            continue
-        if f.relative_to(dest).as_posix() in ALLOW_FILES:
             continue
         try:
             text = f.read_text(encoding="utf-8")

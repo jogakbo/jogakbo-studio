@@ -150,7 +150,8 @@ export default function MemoryModal({ onClose }: Props) {
                  ['reference', '수집한 논문·문헌'],
                  ['experience', '이전 프로젝트 산출물 (AI 출력)'],
                  // 11-26: 이 줄이 빠져 합이 1103 으로 보였다(머리 숫자는 1182) — 넷을 다 적는다.
-                 ['injected', '직접 넣은 자료']] as const)
+                 ['injected', '직접 넣은 자료'],
+                 ['imported', '다른 앱에서 가져온 노트 (확인 안 됨)']] as const)
                 .map(([k, label]) => {
                   const n = retrieval.by_origin?.[k] ?? 0;
                   if (!n) return null;

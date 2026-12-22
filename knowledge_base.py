@@ -122,6 +122,31 @@ FULLTEXT_DIRS = ("raw/papers",)
 # 검색·검색씨앗이 훑는 범위.
 SEARCH_DIRS = NODE_DIRS + REFERENCE_DIRS + EXPERIENCE_DIRS + INJECTED_DIRS + FULLTEXT_DIRS
 
+# 다른 노트 앱에서 가져온 글(kb_import.py). `raw/imports/<이름>/` 마다 한 번의 가져오기다.
+# 폴더 이름이 그때그때 생기므로 상수가 아니라 `search_dirs()` 가 그 자리에서 센다 —
+# `_import.json`(가져오기 기록)이 있는 폴더만. 맨 뒤에 둔다: 이름이 같으면 위키 문서가 이긴다.
+#
+# 넣은 근거(2026-12-21 실측, research/obsidian-import-search-20261221.md): 위키 사본에 노트
+# 320개를 가져온 뒤 kb_eval 을 넣기 전과 비교했다. 점수는 그 문서에 적는다.
+# 확인되지 않은 자료라서 점수에 IMPORTED_WEIGHT 를 곱한다 — 같은 말로 맞으면 위키 문서가 앞선다.
+IMPORTS_ROOT = "raw/imports"
+IMPORTS_MANIFEST = "_import.json"
+IMPORTED_WEIGHT = 0.8
+
+
+def import_dirs() -> tuple[str, ...]:
+    """가져오기 기록이 있는 `raw/imports/<이름>` 폴더들(이름 순)."""
+    root = KB_PATH / IMPORTS_ROOT
+    if not root.is_dir():
+        return ()
+    return tuple(f"{IMPORTS_ROOT}/{d.name}" for d in sorted(root.iterdir())
+                 if d.is_dir() and not d.name.startswith(".") and (d / IMPORTS_MANIFEST).is_file())
+
+
+def search_dirs() -> tuple[str, ...]:
+    """SEARCH_DIRS + 가져온 글 폴더. 검색이 훑는 실제 범위."""
+    return SEARCH_DIRS + import_dirs()
+
 # 근거 자료의 '출처 종류'. 방법 절이 "위키 5건" 이라고만 적으면 그 5건 중
 # 무엇이 사람이 쓴 것이고 무엇이 **이전 AI 출력**인지 알 수 없다. 실측하면
 # 섞여 있다 — "강화학습 정책 최적화 PPO" 질의에서 6건 중 2건이
@@ -134,6 +159,7 @@ ORIGIN_KO = {
     "reference": "수집한 논문·문헌",
     "experience": "이전 프로젝트 산출물(AI 출력)",
     "injected": "직접 넣은 자료",
+    "imported": "다른 앱에서 가져온 노트(확인 안 됨)",
     "unknown": "분류 불명",
 }
 
@@ -143,6 +169,8 @@ def origin_of(path: str) -> str:
     p = (path or "").replace("\\", "/").lstrip("./")
     if p.startswith("raw/projects/"):
         return "experience"
+    if p.startswith(IMPORTS_ROOT + "/"):
+        return "imported"
     if p.startswith("raw/"):
         return "injected"
     head = p.split("/", 1)[0]
@@ -172,8 +200,8 @@ def origin_label(paths: list[str]) -> str:
     if not c:
         return ""
     short = {"node": "노드", "reference": "논문", "experience": "이전 산출물",
-             "injected": "직접 넣음", "unknown": "분류 불명"}
-    order = ["node", "reference", "injected", "experience", "unknown"]
+             "injected": "직접 넣음", "imported": "가져온 노트", "unknown": "분류 불명"}
+    order = ["node", "reference", "injected", "imported", "experience", "unknown"]
     parts = [f"{short[k]} {c[k]}" for k in order if c.get(k)]
     return f"위키 {sum(c.values())}건 ({' · '.join(parts)})"
 GRAPH_PATH = KB_PATH / "graph" / "graph.json"
@@ -202,7 +230,7 @@ def list_nodes(category: str | None = None, *, experience: bool = True) -> list[
     "큐레이션된 것" 과 "쌓인 것" 을 구분해야 하는 자리에서 쓴다.
     """
     _require()
-    cats = (category,) if category else (SEARCH_DIRS if experience else NODE_DIRS)
+    cats = (category,) if category else (search_dirs() if experience else NODE_DIRS)
     out: list[str] = []
     for cat in cats:
         d = KB_PATH / cat
@@ -240,7 +268,7 @@ def search(pattern: str, *, limit: int = 50) -> list[tuple[str, str]]:
     _require()
     needle = pattern.lower()
     hits: list[tuple[str, str]] = []
-    for cat in SEARCH_DIRS:
+    for cat in search_dirs():
         for p in (KB_PATH / cat).glob("*.md"):
             try:
                 for line in p.read_text(encoding="utf-8").splitlines():
@@ -396,10 +424,12 @@ def _experience_nodes() -> dict[str, dict]:
     다음 재생성 때 우리가 끼워 넣은 것이 사라진다. 여기서만 들고 있는다.
     """
     global _EXP_CACHE, _EXP_MTIME
-    cats = EXPERIENCE_DIRS + INJECTED_DIRS
+    imported_dirs = import_dirs()
+    cats = EXPERIENCE_DIRS + INJECTED_DIRS + imported_dirs
     dirs = [KB_PATH / d for d in cats]
     mtime = 0.0
-    for d in dirs + [GRAPH_PATH]:          # 그래프가 바뀌면 '그래프에 없는 것' 도 바뀐다
+    # 그래프가 바뀌면 '그래프에 없는 것' 도 바뀐다. 가져오기 폴더가 생기고 지워지면 뿌리가 바뀐다.
+    for d in dirs + [GRAPH_PATH, KB_PATH / IMPORTS_ROOT]:
         try:
             mtime = max(mtime, d.stat().st_mtime)
         except OSError:
@@ -408,24 +438,46 @@ def _experience_nodes() -> dict[str, dict]:
         return _EXP_CACHE
 
     in_graph = set(load_graph().get("nodes") or {})
+    # 가져온 글은 위키 파일과 이름이 같으면 뺀다. 그래프만 보면 안 된다 — 그래프가 없는 위키
+    # (처음 쓰는 사람)에서 가져온 `home` 이 concepts/home 을 가렸다(12-21 시험).
+    wiki_stems: set[str] = set()
+    if imported_dirs:
+        for cat in SEARCH_DIRS:
+            dd = KB_PATH / cat
+            if dd.is_dir():
+                wiki_stems.update(p.stem for p in dd.glob("*.md"))
     out: dict[str, dict] = {}
     for cat, d in zip(cats, dirs):
         if not d.is_dir():
             continue
         injected = cat in INJECTED_DIRS
+        imported = cat in imported_dirs
         for p in sorted(d.glob("*.md")):
             if injected and p.stem in in_graph:
                 continue                   # 파이프라인이 이미 노드로 만든 글 — 그 메타가 더 낫다
+            if imported and (p.stem in in_graph or p.stem in wiki_stems or p.stem in out):
+                continue                   # 이름이 같으면 위키 문서(또는 먼저 가져온 글)가 이긴다
             title = p.stem.replace("-", " ")
+            tags: list[str] = []
             try:
-                head = p.read_text(encoding="utf-8")[:400]
-                for line in head.splitlines():
-                    if line.startswith("title:"):
+                head = p.read_text(encoding="utf-8")[:600 if imported else 400]
+                for i, line in enumerate(head.splitlines()):
+                    if imported and i > 0 and line.strip() == "---":
+                        break                      # 머리말 끝 — 본문의 'title:' 은 읽지 않는다
+                    if line.startswith("title:") and title == p.stem.replace("-", " "):
                         title = line.split(":", 1)[1].strip() or title
-                        break
+                        if not imported:
+                            break
+                    elif imported and line.startswith("tags:") and "[" in line:
+                        tags = [t.strip().strip("'\"") for t in line.split("[", 1)[1].rstrip("]").split(",")
+                                if t.strip()][:12]
             except OSError:
                 pass
-            title = title.strip('"')
+            title = title.strip('"').strip("'")
+            if imported:
+                out[p.stem] = {"title": title, "path": f"{cat}/{p.name}", "type": "imported",
+                               "tags": tags + ["가져온노트"], "weight": IMPORTED_WEIGHT}
+                continue
             out[p.stem] = ({"title": title, "path": f"{cat}/{p.name}",
                             "type": "article", "tags": ["읽을거리"]} if injected else
                            {"title": title, "path": f"{cat}/{p.name}",
@@ -742,7 +794,7 @@ def _seed_scores(query: str, *, max_seeds: int = 6) -> dict[str, float]:
     # 사람이 정리한 노드 + 우리가 쌓은 경험. 같은 자로 잰다.
     for pool in (load_graph().get("nodes") or {}, _experience_nodes()):
         for slug, meta in pool.items():
-            s = _score_meta(terms, slug, meta, query)
+            s = _score_meta(terms, slug, meta, query) * float(meta.get("weight", 1.0))
             if s:
                 scores[slug] = max(scores.get(slug, 0.0), s)
 
@@ -1057,7 +1109,7 @@ def retrieve(
         if not rel:
             # 본문 폴백으로 잡힌 씨앗은 slug 만 있고 경로가 없다. 그대로 두면
             # 제목만 있고 내용이 빈 문서가 프롬프트에 들어간다.
-            for cat in SEARCH_DIRS:
+            for cat in search_dirs():
                 cand = KB_PATH / cat / f"{slug}.md"
                 if cand.exists():
                     rel = f"{cat}/{slug}.md"

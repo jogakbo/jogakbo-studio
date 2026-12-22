@@ -11,9 +11,10 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import KbLinkCards, { useLinkJob } from './KbLinkCards';
+import KbImportPane from './KbImportPane';
 import { api, type KbAddResult, type KbLinkJob } from '../api';
 
-type Kind = 'file' | 'url' | 'text';
+type Kind = 'file' | 'url' | 'text' | 'import';
 const LINK_RE = /https?:\/\/[^\s<>"'`]+/g;
 const MAX_BYTES = 25 * 1024 * 1024;
 const ACCEPT = '.pdf,.docx,.md,.txt,.csv,.json,.html,.htm';
@@ -22,6 +23,8 @@ interface Props {
   onClose: () => void;
   /** 넣은 뒤: 목록을 다시 읽고 그 문서를 연다. */
   onAdded: (path: string) => void;
+  /** 노트 앱을 가져오거나 되돌린 뒤: 목록을 다시 읽고, 폴더가 있으면 그 폴더를 편다. */
+  onImported?: (folder?: string) => void;
 }
 
 function readAsDataUrl(f: File): Promise<string> {
@@ -33,7 +36,7 @@ function readAsDataUrl(f: File): Promise<string> {
   });
 }
 
-export default function KbAddModal({ onClose, onAdded }: Props) {
+export default function KbAddModal({ onClose, onAdded, onImported }: Props) {
   const [kind, setKind] = useState<Kind>('file');
   const [files, setFiles] = useState<File[]>([]);
   const [url, setUrl] = useState('');
@@ -94,7 +97,12 @@ export default function KbAddModal({ onClose, onAdded }: Props) {
           <button className="hm-close" onClick={onClose} disabled={busy} aria-label="닫기"><Icon name="close" size={14} /></button>
         </div>
         <div className="ka-body">
-          {kind === 'url' ? (
+          {kind === 'import' ? (
+            <p className="ka-lead">
+              Obsidian 같은 노트 앱의 볼트를 한 번에 가져옵니다. 모델 없이 노트를 옮기고 노트 사이 링크를 고쳐 잇습니다.
+              먼저 <b>미리 보기</b>로 무엇이 들어갈지 보고, 나중에 <b>되돌리기</b>로 통째로 뺄 수 있습니다.
+            </p>
+          ) : kind === 'url' ? (
             <p className="ka-lead">
               링크의 원문은 위키 <code>raw/</code> 에 두고, 모델이 그 원문 안에서 쓴 요약을
               <b> 위키 문서</b>(<code>references/</code>)로 만듭니다. 모델은 보보와 같은 규칙으로 고릅니다.
@@ -106,8 +114,11 @@ export default function KbAddModal({ onClose, onAdded }: Props) {
             </p>
           )}
           <div className="ka-tabs" role="tablist">
-            {tab('file', '파일')}{tab('url', '링크')}{tab('text', '글 붙여넣기')}
+            {tab('file', '파일')}{tab('url', '링크')}{tab('text', '글 붙여넣기')}{tab('import', '노트 앱 가져오기')}
           </div>
+
+          {kind === 'import' && <KbImportPane onChanged={f => onImported?.(f)}
+                                              onOpen={f => { onImported?.(f); onClose(); }} />}
 
           {kind === 'file' && (
             <div className={`ka-drop ${drag ? 'drag' : ''}`}
@@ -164,12 +175,14 @@ export default function KbAddModal({ onClose, onAdded }: Props) {
             </ul>
           )}
 
-          <div className="ka-foot">
-            <button className="hm-save-btn su-ghost" onClick={onClose} disabled={busy}>닫기</button>
-            <button className="hm-save-btn" disabled={!ready || busy} onClick={() => void submit()}>
-              {busy ? '넣는 중…' : kind === 'url' && linkCount > 1 ? `${linkCount}개 넣기` : '넣기'}
-            </button>
-          </div>
+          {kind !== 'import' && (
+            <div className="ka-foot">
+              <button className="hm-save-btn su-ghost" onClick={onClose} disabled={busy}>닫기</button>
+              <button className="hm-save-btn" disabled={!ready || busy} onClick={() => void submit()}>
+                {busy ? '넣는 중…' : kind === 'url' && linkCount > 1 ? `${linkCount}개 넣기` : '넣기'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

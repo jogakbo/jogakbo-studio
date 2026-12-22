@@ -345,7 +345,8 @@ export default function ApprovalBox({ open: boxOpen, onToggle, focusId,
         )}
       </>}>
 
-      {msg && <div className="ceo-appr-msg" onClick={() => setMsg('')}>{msg} — 눌러서 닫기</div>}
+      {msg && <div className="ceo-appr-msg" role="button" tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMsg(''); } }} onClick={() => setMsg('')}>{msg} — 눌러서 닫기</div>}
 
       {(pending.length === 0 ? (
         <div className="ceo-appr-empty">

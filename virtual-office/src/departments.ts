@@ -23,10 +23,19 @@ export interface DeptInfo {
   order: number;
   /** 기계 검사 강도(checks.py). loose = 대본·코드처럼 문장마다 출처를 요구하지 않음 */
   checks?: 'strict' | 'loose';
+  /** 유료 API 비용 상한(원). 없거나 null 이면 무제한 — dept_budget.py */
+  cost_cap?: CostCap | null;
   /** 오케스트레이션부 — 없앨 수 없다 */
   system: boolean;
   builtin: boolean;
   agents: number;
+}
+
+export interface CostCap { daily?: number; monthly?: number }
+export interface DeptSpend {
+  spent: Record<'daily' | 'monthly', { won: number; unknown: number }>;
+  /** 상한을 넘은 까닭. 안 넘었으면 빈 글 */
+  over: string;
 }
 
 export const SYSTEM_DEPT = 'orchestration_dept';
@@ -117,8 +126,14 @@ async function call(method: string, path: string, body?: unknown): Promise<Res> 
 
 export const deptApi = {
   create: (b: { name: string; work: string; color: number; checks?: 'strict' | 'loose' }) => call('POST', '', b),
-  update: (id: string, b: Partial<Pick<DeptInfo, 'name' | 'work' | 'color' | 'tier' | 'order' | 'checks'>>) =>
+  update: (id: string, b: Partial<Pick<DeptInfo, 'name' | 'work' | 'color' | 'tier' | 'order' | 'checks' | 'cost_cap'>>) =>
     call('PATCH', `/${encodeURIComponent(id)}`, b),
+  spend: async (id: string): Promise<DeptSpend | null> => {
+    try {
+      const r = await fetch(`/api/departments/${encodeURIComponent(id)}/spend`);
+      return r.ok ? await r.json() : null;
+    } catch { return null; }
+  },
   remove: (id: string) => call('DELETE', `/${encodeURIComponent(id)}`),
   /** 에이전트를 다른 부서로. 총괄·일하는 중인 부서 팀원은 서버가 거절한다. */
   moveAgent: async (agentId: string, dept: string): Promise<Res> => {

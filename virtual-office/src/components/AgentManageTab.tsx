@@ -3,7 +3,7 @@ import { pollInterval } from '../poll';
 import { AgentSummary, AgentDetail, deptLabels, api, type DialogueEntry, type ProjectRow } from '../api';
 import { openDelegate } from '../projectTemplates';
 import { deptColor, deptTint, DEPT_PALETTE } from '../deptTheme';
-import { deptName, useDepartments, deptApi, deptLimit, SYSTEM_DEPT, type DeptInfo } from '../departments';
+import { deptName, useDepartments, deptApi, deptLimit, SYSTEM_DEPT, type DeptInfo, type DeptSpend, type CostCap } from '../departments';
 import AgentChat from './AgentChat';
 import Icon from './Icon';
 import AgentFace, { CHARACTERS, KING, faceIndex } from './AgentFace';
@@ -175,6 +175,14 @@ const DEFAULT_ROLE: Record<string, string> = {
 };
 const defaultRole = (d: string) => DEFAULT_ROLE[d] ?? 'Content Writer';
 
+/* 상한 칸: 빈 칸 = 무제한(undefined), 숫자가 아니면 null. 쉼표는 봐준다. */
+function parseWon(s: string): number | undefined | null {
+  const t = s.replace(/[,\s원]/g, '');
+  if (!t) return undefined;
+  return /^\d+$/.test(t) ? Number(t) : null;
+}
+const wonText = (n?: number) => (n == null ? '' : n.toLocaleString('ko-KR'));
+
 /* ── 부서 만들기·고치기 창 (12-09) ──
  * 이름 · 하는 일(계획 단계가 이걸 보고 산출물을 맡긴다) · 색(테마 팔레트 중에서). */
 function DeptEditModal({ dept, onClose }: { dept: DeptInfo | null; onClose: (changed?: boolean) => void }) {
@@ -187,8 +195,20 @@ function DeptEditModal({ dept, onClose }: { dept: DeptInfo | null; onClose: (cha
     dept?.color ?? (DEPT_PALETTE.findIndex((_, i) => !used.has(i)) + 1 || 6) - 1);
   // 기계 검사 강도(12-10). 새 부서는 엄격 — 느슨함은 대본·코드처럼 문장마다 출처가 맞지 않는 일에만.
   const [checks, setChecks] = useState<'strict' | 'loose'>(dept?.checks ?? 'strict');
+  // 유료 API 비용 상한(원) — 빈 칸은 무제한(C6)
+  const [daily, setDaily] = useState(wonText(dept?.cost_cap?.daily));
+  const [monthly, setMonthly] = useState(wonText(dept?.cost_cap?.monthly));
+  const [spend, setSpend] = useState<DeptSpend | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const deptId = dept?.id;
+  useEffect(() => {
+    if (!deptId) return;
+    let live = true;
+    void deptApi.spend(deptId).then(s => { if (live) setSpend(s); });
+    return () => { live = false; };
+  }, [deptId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -198,11 +218,15 @@ function DeptEditModal({ dept, onClose }: { dept: DeptInfo | null; onClose: (cha
 
   const save = async () => {
     if (!name.trim()) { setError('부서 이름을 적어 주세요.'); return; }
+    const d = parseWon(daily), m = parseWon(monthly);
+    if (d === null || m === null) { setError('비용 상한은 0 이상의 숫자(원)로 적어 주세요. 비워 두면 무제한입니다.'); return; }
+    const cost_cap: CostCap | null = d === undefined && m === undefined ? null
+      : { ...(d !== undefined && { daily: d }), ...(m !== undefined && { monthly: m }) };
     setSaving(true);
     setError('');
     const r = isNew
       ? await deptApi.create({ name: name.trim(), work: work.trim(), color, checks })
-      : await deptApi.update(dept!.id, { name: name.trim(), work: work.trim(), color, checks });
+      : await deptApi.update(dept!.id, { name: name.trim(), work: work.trim(), color, checks, cost_cap });
     setSaving(false);
     if (r.ok) onClose(true);
     else setError('저장하지 못했어요 — ' + (r.error ?? '서버가 이유를 알려 주지 않았습니다'));
@@ -267,6 +291,31 @@ function DeptEditModal({ dept, onClose }: { dept: DeptInfo | null; onClose: (cha
               ))}
             </div>
           </div>
+          {!isNew && (
+            <div className="pem-row">
+              <label className="pem-label">
+                유료 API 비용 상한 <span className="pem-hint">원 단위. 비워 두면 무제한 · 무료·로컬·구독 플랜은 세지 않습니다</span>
+              </label>
+              <div className="am-cap">
+                {([['daily', '하루', daily, setDaily], ['monthly', '한 달', monthly, setMonthly]] as const)
+                  .map(([k, label, v, set]) => (
+                    <label key={k} className="am-cap-cell">
+                      <span>{label}</span>
+                      <input className="pem-input" inputMode="numeric" value={v} placeholder="무제한"
+                        aria-label={`${label} 비용 상한(원)`} onChange={e => set(e.target.value)} />
+                      <small>
+                        {spend ? `${k === 'daily' ? '오늘' : '이번 달'} ${Math.round(spend.spent[k].won).toLocaleString('ko-KR')}원 씀`
+                          + (spend.spent[k].unknown ? ` · 값을 모르는 호출 ${spend.spent[k].unknown}건` : '') : '\u00a0'}
+                      </small>
+                    </label>
+                  ))}
+              </div>
+              <div className="am-cap-note">
+                {spend?.over ? `지금 상한에 걸려 있습니다: ${spend.over}`
+                  : '가격이 등록되지 않은 유료 모델을 쓰면, 상한을 지켰는지 알 수 없어 넘은 것으로 보고 멈춥니다.'}
+              </div>
+            </div>
+          )}
           {error && <div className="pem-error">{error}</div>}
         </div>
         <div className="pem-footer">
@@ -861,7 +910,7 @@ export default function AgentManageTab({ agents, cycleStatus, onOpenProjects, on
                     {cycleStatus !== 'stopped' ? '일하는 중' : '모두 자리에서 대기'}
                   </span>
                 </div>
-                <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: C.muted2 }}>
+                <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: C.muted2 }}>
                   {agents.length}명, 움직이는 사람 {activeCount}명, 최근 대화 {feed.length}건
                 </div>
               </div>
@@ -928,7 +977,7 @@ export default function AgentManageTab({ agents, cycleStatus, onOpenProjects, on
                   </p>
                   {info && (
                     <div className="am-dept-tools">
-                      <button className="am-filter-clear" onClick={() => setEditDept(info)}>이름·하는 일 고치기</button>
+                      <button className="am-filter-clear" onClick={() => setEditDept(info)}>이름·하는 일·비용 상한 고치기</button>
                       {!info.system && (
                         <button className="am-filter-clear am-dept-del"
                           onClick={async () => {
@@ -1105,8 +1154,8 @@ export default function AgentManageTab({ agents, cycleStatus, onOpenProjects, on
                 return (
                   <div key={e.event_id} className="ov-msg-critical">
                     <div className="ov-msg-critical-header">
-                      <span style={{ color: C.danger, fontWeight: 700, fontSize: 11 }}>확인 필요</span>
-                      <span style={{ color: C.muted3, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}>[{fmtTime(e.timestamp)}]</span>
+                      <span style={{ color: C.danger, fontWeight: 700, fontSize: 12 }}>확인 필요</span>
+                      <span style={{ color: C.muted3, fontSize: 12, fontFamily: 'JetBrains Mono, monospace' }}>[{fmtTime(e.timestamp)}]</span>
                     </div>
                     <div style={{ fontSize: 13, color: C.text2, lineHeight: 1.5 }}>
                       <span style={{ color, fontWeight: 700 }}>{senderLabel(e.sender)}</span>에서 이상 감지: {cleaned}

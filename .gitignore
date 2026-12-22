@@ -88,3 +88,6 @@ reports/playground/
 # 설치판
 .venv/
 dist-bundle/
+# 부서별 진실성 문항·회귀 세트 — 비공개(12-16 결정 B4: 문항 비공개·숫자 공개)
+evals/dept/sets/
+evals/dept/regress/

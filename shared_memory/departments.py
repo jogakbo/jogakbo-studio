@@ -14,6 +14,8 @@
   color  색 번호 0..PALETTE-1          (화면 deptTheme.ts 팔레트)
   tier   cloud | local                 (디스패처의 기본 두뇌 등급)
   order  순서(작을수록 앞)
+  cost_cap {"daily": 원, "monthly": 원}  비용 상한(12-17, C6). 없거나 null 이면 무제한.
+                                       집계·적용은 bridge/dept_budget.py
   checks strict | loose                (기계 검사 강도 — checks.py. loose 는
                                          대본·코드처럼 문장마다 출처를 요구하지
                                          않는 부서. 없으면 개발·콘텐츠만 loose)
@@ -43,6 +45,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+import sys as _sys
+_SM = str(Path(__file__).resolve().parent.parent / "shared_memory")
+if _SM not in _sys.path:
+    _sys.path.insert(0, _SM)
+import atomic_file  # noqa: E402
+
 DIR = ROOT / "departments"            # 시험은 이 값을 임시 폴더로 바꾼다
 
 SYSTEM = "orchestration_dept"
@@ -73,6 +81,37 @@ BUILTIN: dict[str, dict] = {
 }
 
 _LOCK = threading.RLock()
+COST_PERIODS = ("daily", "monthly")
+
+
+def clean_cap(v) -> dict | None:
+    """{"daily": 원|None, "monthly": 원|None} 로 다듬는다. 둘 다 없으면 None(무제한). 잘못된 값은 ValueError."""
+    if v in (None, "", {}):
+        return None
+    if not isinstance(v, dict):
+        raise ValueError("cost_cap 은 {daily, monthly} 입니다")
+    out = {}
+    for k in COST_PERIODS:
+        x = v.get(k)
+        if x in (None, ""):
+            continue
+        try:
+            n = float(x)
+        except (TypeError, ValueError):
+            raise ValueError(f"cost_cap.{k} 는 숫자(원)입니다") from None
+        if n < 0:
+            raise ValueError(f"cost_cap.{k} 는 0 이상입니다")
+        out[k] = int(n) if n == int(n) else n
+    return out or None
+
+
+
+
+def _cap_or_none(v) -> dict | None:
+    try:
+        return clean_cap(v)
+    except ValueError:
+        return None
 
 
 def _manifest_path(dept_id: str) -> Path:
@@ -92,7 +131,7 @@ def _write(dept_id: str, m: dict) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(p)
+    atomic_file.replace(tmp, p)
 
 
 def _clean_color(v, fallback: int) -> int:
@@ -121,6 +160,7 @@ def _view(dept_id: str, m: dict) -> dict:
         "tier": tier,
         "order": order,
         "checks": m.get("checks") if m.get("checks") in CHECKS else b.get("checks", "strict"),
+        "cost_cap": _cap_or_none(m.get("cost_cap")),
         "system": dept_id == SYSTEM,
         "builtin": dept_id in BUILTIN,
         "agents": n,
@@ -289,6 +329,15 @@ def update(dept_id: str, patch: dict) -> tuple[dict | None, str]:
             if patch.get("checks") not in CHECKS:
                 return None, "checks 는 strict 또는 loose 입니다"
             m["checks"] = patch["checks"]
+        if "cost_cap" in patch:
+            try:
+                cap = clean_cap(patch.get("cost_cap"))
+            except ValueError as e:
+                return None, str(e)
+            if cap:
+                m["cost_cap"] = cap
+            else:
+                m.pop("cost_cap", None)
         if "order" in patch:
             try:
                 m["order"] = int(patch["order"])

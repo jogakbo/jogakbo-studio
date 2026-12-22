@@ -62,6 +62,7 @@ const ORIGIN: Record<KbOrigin, { label: string; cls: string; hint: string }> = {
   reference:  { label: '자료',   cls: 'ref',   hint: '논문·책·기사 등 밖에서 모은 참조' },
   experience: { label: '산출물', cls: 'exp',   hint: 'AI 가 만들어 결재를 통과한 것' },
   injected:   { label: '주입',   cls: 'inj',   hint: '밖에서 넣은 글' },
+  imported:   { label: '가져옴', cls: 'imp',   hint: '다른 노트 앱에서 가져온 글 — 확인되지 않은 자료' },
   unknown:    { label: '기타',   cls: 'unk',   hint: '분류되지 않음' },
 };
 
@@ -426,9 +427,11 @@ interface SideProps {
   onPick: (f: KbFile) => void;
   /** 자료 넣기 창 열기. 위키 폴더가 없으면 넘기지 않는다 */
   onAdd?: () => void;
+  /** 이 폴더를 편다(노트 앱을 가져온 뒤). 값이 바뀔 때만. */
+  reveal?: string;
 }
 
-function KbSidebar({ tree, cur, onPick, onAdd }: SideProps) {
+function KbSidebar({ tree, cur, onPick, onAdd, reveal }: SideProps) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
 
@@ -446,6 +449,9 @@ function KbSidebar({ tree, cur, onPick, onAdd }: SideProps) {
     if (!folder) return;
     setOpen(o => (folder in o ? o : { ...o, [folder]: true }));
   }, [cur]);
+  useEffect(() => {
+    if (reveal) setOpen(o => ({ ...o, [reveal]: true }));
+  }, [reveal]);
   // 본문 검색은 서버가 한다. 제목 필터와 **다른 일**이라 따로 둔다 —
   // 제목에 없는 말이 본문에 있는 경우가 논문에서는 대부분이다.
   const [deep, setDeep] = useState<{ q: string; hits: string[] } | null>(null);
@@ -847,6 +853,7 @@ export default function KnowledgeTab() {
   /* 자료 넣기. 채팅의 '자료 넣기' 칩처럼 다른 화면에서 열 때는 탭이 아직 안 떠 있을 수
      있다 — 그래서 이벤트만이 아니라 sessionStorage 표시도 본다(App 이 남긴다). */
   const [adding, setAdding] = useState(false);
+  const [reveal, setReveal] = useState<string | undefined>(undefined);
   const [examples, setExamples] = useState<KbExamples | null>(null);
   useEffect(() => { void api.knowledgeExamples().then(setExamples); }, []);
   useEffect(() => {
@@ -1022,7 +1029,7 @@ export default function KnowledgeTab() {
        3분의 1로 줄어 논문을 읽을 수 없다. PC 에서는 아무 영향이 없다. */
     <div className={`kb-root ${file ? 'reading' : ''}`
                     + `${wide && file?.kind === 'pdf' ? ' wide' : ''}`}>
-      <KbSidebar tree={tree} cur={file?.path ?? ''} onPick={pick}
+      <KbSidebar tree={tree} cur={file?.path ?? ''} onPick={pick} reveal={reveal}
                  onAdd={tree?.available ? () => setAdding(true) : undefined} />
       <KbViewer file={file} doc={doc} busy={busy}
                 onNavPath={p => void openPath(p)}
@@ -1070,6 +1077,10 @@ export default function KnowledgeTab() {
                     onAdded={p => {
                       setAdding(false);
                       void api.knowledgeTree().then(t => { setTree(t); void openPath(p); });
+                    }}
+                    onImported={folder => {
+                      void api.knowledgeTree().then(setTree);
+                      if (folder) setReveal(folder);
                     }} />
       )}
 

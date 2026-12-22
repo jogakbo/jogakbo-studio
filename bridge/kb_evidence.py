@@ -24,6 +24,7 @@ KB_HITS = 3          # 모델에게 붙이는 문서 수
 POOL = 8             # 다시 줄 세울 후보 수
 DOC_CHARS = 1100     # 문서당 붙이는 글자 상한(줄 머리 L번호 제외)
 LINE_CHARS = 320     # 한 줄 상한
+CELL_BONUS = 10      # 표에서 행 이름과 열 이름이 모두 맞은 줄(수치 갈래 단위 하나와 같은 무게)
 
 KIND_NAME = {"paper": "논문", "blog": "블로그", "community": "커뮤니티 글", "news": "뉴스 기사",
              "code": "코드 저장소", "book": "책", "media": "영상·미디어", "comment": "댓글"}
@@ -114,17 +115,39 @@ def _body_lines(text: str) -> tuple[list[str], int]:
     return lines, start
 
 
-def _pick_lines(lines: list[str], start: int, terms: list[str], want: list, numeric: bool) -> list[int]:
-    scored, fence = [], False
+def _pick_lines(lines: list[str], start: int, terms: list[str], want: list, numeric: bool,
+                title: str = "") -> list[int]:
+    # 문서 제목에 든 낱말은 문서를 고르는 데 이미 썼다. 줄을 고를 때 또 세면 제목을 되풀이하는 줄이
+    # 자리를 다 차지하고 물어본 행이 밀린다(12-22: 부서 문항의 정답 행 누락). 동점 가르기로만 쓴다.
+    low_title = title.lower()
+    core = [t for t in terms if not _hit(t, low_title)] or terms
+    rest = [t for t in terms if t not in core]
+    # 이 문서에서 드문 낱말일수록 무겁게(1~2) — 'gemma' 는 여러 줄에, 'e4b' 는 물어본 행에만 있다
+    lows = [x.lower() for x in lines[start:] if x.strip()]
+    span = math.log(len(lows) + 1) or 1
+    rare = {t: 1 + math.log((len(lows) + 1) / (1 + sum(1 for x in lows if _hit(t, x)))) / span for t in core}
+    scored, fence, header = [], False, None
     for i in range(start, len(lines)):
         s = lines[i]
         if s.lstrip().startswith("```"):
             fence = not fence
             continue
+        table = not fence and s.lstrip().startswith("|")
+        if not table:
+            header = None
+        elif header is None:
+            header = i
         if fence or not s.strip() or re.fullmatch(r"\s*\|?[\s:|\-]+\|?\s*", s):
             continue
         low = s.lower()
-        score = sum(1 for t in terms if _hit(t, low))
+        own = [t for t in core if _hit(t, low)]
+        score = sum(rare[t] for t in own) + 0.1 * sum(1 for t in rest if _hit(t, low))
+        if table and header != i and own:
+            # 행 이름은 이 줄에, 열 이름은 머리 줄에 있다 — 둘이 만나는 칸을 물은 것이면 앞에 둔다
+            head = lines[header].lower()
+            cols = sum(1 for t in terms if t not in own and _hit(t, head))
+            if cols:
+                score += CELL_BONUS + cols
         if numeric:
             units = len(_NUM_UNIT.findall(s))
             if units:
@@ -169,7 +192,9 @@ def gather(question: str) -> tuple[str, list[dict]]:
         return "", []
     terms = _terms(query)
     numeric = wants_numbers(question)
-    want = [u for q, u in _AFFINITY if q.search(question or "")]
+    # 「문서 제목」 안의 말("토큰을 덜 쓰는 법")은 묻는 갈래가 아니다
+    asked = re.sub(r"「[^」]*」|『[^』]*』", " ", question or "")
+    want = [u for q, u in _AFFINITY if q.search(asked)]
     top = max((d.get("score") or 0 for d in docs), default=0) or 1
     read = []
     for rank, d in enumerate(docs or []):
@@ -198,7 +223,7 @@ def gather(question: str) -> tuple[str, list[dict]]:
         title = d.get("title") or slug
         lines, start = _body_lines(text)
         lines = [_TAG.sub("", x) for x in lines]       # 줄 꼬리표 〔kind:…〕 는 고르기·보여 주기에서 뗀다
-        picked = _pick_lines(lines, start, terms, want, numeric)
+        picked = _pick_lines(lines, start, terms, want, numeric, title)
         by_line = _line_evidence(path, [i + 1 for i in picked])
         tag = f" [종류: {KIND_NAME[kind]}]" if kind in KIND_NAME else ""
         rows = []
@@ -209,7 +234,15 @@ def gather(question: str) -> tuple[str, list[dict]]:
             # 문서 종류와 다른 줄(논문 문서 안의 커뮤니티 수치 등)은 줄 끝에 밝힌다
             mark = f" (이 줄: {KIND_NAME[k]})" if k in KIND_NAME and k != kind else ""
             rows.append(f"  L{i + 1}: {s}{mark}")
-            ev.append({"path": path, "line": i + 1, "text": s, "kind": k, "title": title})
+            e = {"path": path, "line": i + 1, "text": s, "kind": k, "title": title}
+            if lines[i].lstrip().startswith("|"):
+                # 표 줄이면 그 표의 머리 행도 넘긴다 — 검증기가 칸의 수치가 어느 열 대상인지 본다(진실성 3단계)
+                j = i
+                while j > 0 and lines[j - 1].lstrip().startswith("|"):
+                    j -= 1
+                if j < i:
+                    e["header"] = re.sub(r"\s+", " ", lines[j]).strip()[:LINE_CHARS]
+            ev.append(e)
         out.append(f"- {title}{tag} ({path})\n" + "\n".join(rows))
         # 제목도 모델에게 보인 글이다(「21점 차이가 뜻하는 것」) — 줄 번호 없는 근거로 넘긴다
         ev.append({"path": path, "line": None, "text": title, "kind": kind, "title": title})

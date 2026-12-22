@@ -52,6 +52,8 @@ MT = Path(r"D:\jogakbo\studio")
 # 고정 경로. 모델이 조립하지 않는다.
 START_BAT = MT / "START.bat"
 RUN_BAT = Path(r"D:\jogakbo\실행")
+AUTOSTART_TASK = "MyungTech-Autostart"
+STOP_FLAG = MT / "logs" / "watchdog.stop"
 
 TIMEOUT = 180
 
@@ -119,6 +121,30 @@ def cmd_status() -> int:
     return 0
 
 
+def _start_in_logon_session(wait: int = 40) -> bool:
+    """로그온 작업을 불러 **사장님 로그인 세션에서** 띄운다. 떴으면 True.
+
+    보보 게이트웨이는 세션 0(S4U)에서 돈다. 거기서 바로 띄운 서버는 Windows 자격 증명
+    저장소를 못 읽어 옮겨 둔 비밀값이 빈다(C5). 로그온 상태가 아니면 작업이 안 돌므로
+    기다려 보고 False 를 돌려준다 — 부르는 쪽이 예전 방식(START.bat)으로 띄운다.
+    """
+    import time
+    STOP_FLAG.unlink(missing_ok=True)      # START.bat 과 같다: 일부러 켜는 것이다
+    try:
+        r = subprocess.run(["schtasks", "/run", "/tn", AUTOSTART_TASK],
+                           capture_output=True, timeout=20, creationflags=0x08000000)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if r.returncode != 0:
+        return False
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        time.sleep(2)
+        if _alive(timeout=3):
+            return True
+    return False
+
+
 def cmd_start() -> int:
     if _alive():
         print("이미 돌고 있습니다. 아무 일도 하지 않았습니다.")
@@ -127,6 +153,11 @@ def cmd_start() -> int:
         print(f"시작 스크립트를 찾지 못했습니다: {START_BAT}")
         return 1
     print("조각보를 띄웁니다…")
+    if _start_in_logon_session():
+        print("떴습니다.")
+        return cmd_status()
+    print("로그인 세션에서 띄우지 못해 직접 띄웁니다. "
+          "이 경우 GitHub·YouTube 연동과 원격 접속이 막힐 수 있습니다.")
     # 창을 띄우지 않고 뒤에서 돌린다. 디스코드에서 부르는 것이므로
     # 사장님 화면에 cmd 창이 튀어나오면 곤란하다.
     subprocess.Popen(["cmd", "/c", str(START_BAT)], cwd=str(MT),

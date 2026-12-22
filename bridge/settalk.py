@@ -25,6 +25,12 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+import sys as _sys
+_SM = str(Path(__file__).resolve().parent.parent / "shared_memory")
+if _SM not in _sys.path:
+    _sys.path.insert(0, _SM)
+import atomic_file  # noqa: E402
+
 STORE = ROOT / "shared_memory" / "store" / "settalk"
 STORE.mkdir(parents=True, exist_ok=True)
 _LOCK = threading.Lock()
@@ -129,7 +135,7 @@ def _save(s: dict) -> None:
     with _LOCK:
         tmp = _path(s["id"]).with_suffix(".tmp")
         tmp.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(_path(s["id"]))
+        atomic_file.replace(tmp, _path(s["id"]))
 
 
 def listing(limit: int = 50) -> list[dict]:

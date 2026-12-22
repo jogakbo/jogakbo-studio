@@ -151,7 +151,8 @@ export default function TrashBox() {
               </button>
             </div>
           )}
-          {msg && <div className="tr-msg" onClick={() => setMsg('')}>{msg}</div>}
+          {msg && <div className="tr-msg" role="button" tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMsg(''); } }} onClick={() => setMsg('')}>{msg}</div>}
 
           {!items.length ? (
             <div className="pj-empty">휴지통이 비어 있습니다.</div>

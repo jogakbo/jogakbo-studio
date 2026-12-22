@@ -58,6 +58,7 @@ for _p in (str(HERE), str(ROOT)):
 import projects                     # noqa: E402
 import task_queue                   # noqa: E402
 import workspace_store as ws        # noqa: E402
+import atomic_file                  # noqa: E402
 import disk_guard                   # noqa: E402
 
 STORE_DIR = ws.STORE_DIR
@@ -113,7 +114,7 @@ def _save(rows: list[dict]) -> None:
         with disk_guard.writing(FILE):
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(rows, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, FILE)
+            atomic_file.replace(tmp, FILE)
     except Exception:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -643,7 +644,7 @@ def _outbox_write(rows: list) -> None:
         tmp = OUTBOX.with_suffix(".tmp")
         tmp.write_text(json.dumps(rows[-_OUTBOX_MAX:], ensure_ascii=False),
                        encoding="utf-8")
-        tmp.replace(OUTBOX)
+        atomic_file.replace(tmp, OUTBOX)
     except OSError:
         pass
 

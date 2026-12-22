@@ -57,14 +57,8 @@ def _env(key: str, default: str = "") -> str:
     v = os.environ.get(key, "").strip()
     if v:
         return v
-    try:
-        for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line.startswith(f"{key}=") and not line.startswith("#"):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
-    except OSError:
-        pass
-    return default
+    import secret_store                  # 자격 증명 저장소 → .env (C5)
+    return secret_store.get(key, default)
 
 
 API = _env("MYUNGTECH_API", "http://127.0.0.1:9000")

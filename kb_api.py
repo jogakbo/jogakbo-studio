@@ -109,8 +109,16 @@ def _rows(f: Path, nums: list[int], lines: list[str] | None = None) -> list[dict
             continue
         k = kinds[n - 1] if n - 1 < len(kinds) else {"kind": "", "kind_from": "none", "note": ""}
         text = mod.strip_tag(lines[n - 1]) if mod else lines[n - 1]
-        out.append({"path": rel, "line": n, "text": text.strip(), "kind": k["kind"] or None,
-                    "kind_from": k["kind_from"], "note": k.get("note") or ""})
+        row = {"path": rel, "line": n, "text": text.strip(), "kind": k["kind"] or None,
+               "kind_from": k["kind_from"], "note": k.get("note") or ""}
+        if lines[n - 1].lstrip().startswith("|"):
+            # 표 줄이면 그 표의 머리 행 — 검증기가 칸의 수치가 어느 열 대상인지 본다(진실성 3단계)
+            j = n - 1
+            while j > 0 and lines[j - 1].lstrip().startswith("|"):
+                j -= 1
+            if j < n - 1:
+                row["header"] = (mod.strip_tag(lines[j]) if mod else lines[j]).strip()
+        out.append(row)
     return out
 
 

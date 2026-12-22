@@ -37,14 +37,28 @@ ID_RE = re.compile(r"(?:shorts/|watch\?v=|youtu\.be/|live/|embed/|^)([A-Za-z0-9_
 OMIT_NOTE = "(노래만 있고 말로 된 설명이 없다. 가사는 저작물이라 싣지 않는다 — --omit-text.)"
 
 
+def _configured() -> str:
+    """MEDIA_PYTHON 설정값. 환경변수가 먼저, 없으면 스튜디오 .env (서버는 .env 를 환경변수로 풀지 않는다)."""
+    if os.environ.get("MEDIA_PYTHON"):
+        return os.environ["MEDIA_PYTHON"]
+    try:
+        for line in (HERE / ".env").read_text(encoding="utf-8", errors="replace").splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == "MEDIA_PYTHON":
+                return v.strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
+
+
 def media_python() -> str:
     """받아쓰기를 돌릴 파이썬. MEDIA_PYTHON 이 있으면 그것(PC1 처럼 따로 둔 환경)."""
-    return os.environ.get("MEDIA_PYTHON") or sys.executable
+    return _configured() or sys.executable
 
 
 def available() -> tuple[bool, str]:
     """(받아쓰기를 할 수 있나, 사유). MEDIA_PYTHON 을 따로 줬으면 그쪽에 깔려 있다고 본다."""
-    if os.environ.get("MEDIA_PYTHON"):
+    if _configured():
         return True, "MEDIA_PYTHON"
     missing = [m for m in ("yt_dlp", "faster_whisper") if importlib.util.find_spec(m) is None]
     if missing:

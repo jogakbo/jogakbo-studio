@@ -41,6 +41,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+try:
+    import secret_store
+except ImportError:      # 감시견은 `from shared_memory import notify` 로 부른다 — 그때는 이 폴더가 경로에 없다
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import secret_store
+
 MYUNG_TECH = Path(__file__).resolve().parent.parent
 HERMES = Path(os.environ.get("HERMES_HOME") or MYUNG_TECH.parent / "secretary")
 
@@ -62,6 +68,8 @@ def _from_env_file(path: Path, key: str) -> str:
     실제로 hermes/.env 에는 `TELEGRAM_BOT_TOKEN` 이 두 줄 있다 — 하나는
     주석이고 하나는 살아 있다. 주석만 보고 "꺼져 있다" 고 판단하면 틀린다.
     """
+    if path.resolve() == secret_store.ENV_FILE.resolve():
+        return secret_store.get(key)     # 스튜디오 .env 는 자격 증명 저장소 먼저(C5)
     try:
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { useStore } from '../useStore';
 const GuideModal = lazy(() => import('./GuideModal'));
+const SchedulesBox = lazy(() => import('./SchedulesBox'));
 import { api, deptColors, deptLabels, type ApprovalRow, type IntegrationStatus, type CalendarEvents, type CalendarStatus, type KbTree, type RouterStatus, type ServiceRow, type TaskRow } from '../api';
 import Icon, { type IconName } from './Icon';
 import { C } from '../theme';
@@ -26,7 +27,7 @@ interface Props {
  *
  * 도구가 필요한 일은 보보에게 시킨다. 조각보는 부서 단위의 사고와 산출에
  * 집중한다. */
-const TABS = ['대시보드', '내 서비스', '연동'] as const;
+const TABS = ['대시보드', '내 서비스', '연동', '정기 작업'] as const;
 type Tab = typeof TABS[number];
 
 interface TaskItem { id: string; text: string; done: boolean; }
@@ -64,7 +65,7 @@ function StatusBadge({ kind }: { kind: keyof typeof BADGE }) {
   const b = BADGE[kind];
   return (
     <span style={{
-      fontSize: 11, padding: '2px 8px', borderRadius: 8, whiteSpace: 'nowrap',
+      fontSize: 12, padding: '2px 8px', borderRadius: 8, whiteSpace: 'nowrap',
       background: b.bg, border: `1px solid ${b.bd}`, color: b.fg,
     }}>{b.text}</span>
   );
@@ -99,11 +100,11 @@ function Field({ label, hint, placeholder, value, onChange, secret, saved }: {
         )}
       </div>
       {saved && !value && (
-        <div style={{ fontSize: 11, color: 'var(--green, #5db37e)', marginTop: 4 }}>
+        <div style={{ fontSize: 12, color: 'var(--green, #5db37e)', marginTop: 4 }}>
           저장된 값 있음 {saved} · 비워 두고 저장하면 그대로 유지됩니다
         </div>
       )}
-      {hint && <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>{hint}</div>}
+      {hint && <div style={{ fontSize: 12, color: 'var(--muted2)', marginTop: 4 }}>{hint}</div>}
     </div>
   );
 }
@@ -330,6 +331,7 @@ function RouterPanel({ state }: { state: RouterStatus | null }) {
 /* ══════════════════════════════════════════════════════ */
 export default function ManageModal({ onClose, agentCount, globalModel }: Props) {
   const [tab,         setTab]         = useState<Tab>('대시보드');
+  const [hasSchedules, setHasSchedules] = useState(false);   // 공개판에는 정기 작업 모듈이 없다
   const [showLater,   setShowLater]   = useState(false);
   const [toast,       setToast]       = useState('');
   const [connKeys,    setConnKeys]    = useState<Record<string, boolean>>({});
@@ -360,6 +362,7 @@ export default function ManageModal({ onClose, agentCount, globalModel }: Props)
      sqlite 를 읽고 HTTP 를 한 번 치므로, 주기적으로 돌리면 모달을 열어
      둔 동안 계속 두드리게 된다(서버가 20초 캐시를 두지만 그래도). */
   useEffect(() => {
+    void api.health().then(h => setHasSchedules(!!h?.schedules));
     void api.routerStatus().then(setRouterState);
     void api.knowledgeTree().then(setKbTree);
     // 건수는 지식 네트워크 창과 같은 기준(노드 수)으로 — 트리 total 은 위키 폴더의 모든 .md(1210)라 어긋났다(11-26).
@@ -633,12 +636,16 @@ export default function ManageModal({ onClose, agentCount, globalModel }: Props)
 
         {/* 탭 */}
         <div className="mem-tabs" style={{ paddingTop: 8, position: 'sticky', top: 44, background: 'var(--bg2)', zIndex: 9 }}>
-          {TABS.map(t => (
+          {TABS.filter(t => t !== '정기 작업' || hasSchedules).map(t => (
             <button key={t} className={`mem-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>
-              {t === '대시보드' ? '대시보드' : t === '내 서비스' ? '내 서비스' : '연동'}
+              {t}
             </button>
           ))}
         </div>
+
+        {tab === '정기 작업' && (
+          <Suspense fallback={null}><SchedulesBox /></Suspense>
+        )}
 
         {/* ══ 대시보드 ══ */}
         {tab === '대시보드' && (
@@ -836,7 +843,7 @@ export default function ManageModal({ onClose, agentCount, globalModel }: Props)
                     <div>
                       <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>{svc.name || svc.url}</div>
                       {svc.url && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{svc.url}</div>}
-                      {svc.github && <div style={{ fontSize: 11, color: 'var(--muted2)' }}>{svc.github}</div>}
+                      {svc.github && <div style={{ fontSize: 12, color: 'var(--muted2)' }}>{svc.github}</div>}
                     </div>
                     {/* 확인 없이 지우고 있었다. 결재 ✕ 와 같은 종류의 구멍이다 —
                         지운 서비스는 에이전트 시스템 프롬프트에서도 빠지므로,
@@ -1137,7 +1144,7 @@ export default function ManageModal({ onClose, agentCount, globalModel }: Props)
                   <option value="live">live</option>
                   <option value="sandbox">sandbox</option>
                 </select>
-                <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>실제 결제는 live, 테스트는 sandbox</div>
+                <div style={{ fontSize: 12, color: 'var(--muted2)', marginTop: 4 }}>실제 결제는 live, 테스트는 sandbox</div>
               </div>
               <Field label="Client ID" value={ppClientId} saved={connHints.PAYPAL_CLIENT_ID} onChange={setPpClientId} secret />
               <Field label="Client Secret" value={ppClientSec} saved={connHints.PAYPAL_CLIENT_SECRET} onChange={setPpClientSec} secret />

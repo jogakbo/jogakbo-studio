@@ -22,9 +22,10 @@ from pathlib import Path
 from typing import Any
 
 try:                     # 평평하게 부를 때 — server.py 의 `import projects`
+    import atomic_file
     import disk_guard
 except ImportError:      # 패키지로 부를 때 — `from shared_memory import projects`
-    from shared_memory import disk_guard
+    from shared_memory import atomic_file, disk_guard
 
 STORE_DIR = Path(__file__).resolve().parent / "store"
 STORE_DIR.mkdir(parents=True, exist_ok=True)
@@ -127,7 +128,7 @@ def _save(collection: str, rows: list[dict]) -> None:
         with disk_guard.writing(target):
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(rows, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, target)
+            atomic_file.replace(tmp, target)
     except Exception:
         Path(tmp).unlink(missing_ok=True)
         raise

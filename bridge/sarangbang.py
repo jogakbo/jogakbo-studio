@@ -41,6 +41,12 @@ from pathlib import Path
 
 NAME = "사랑방"          # 이름을 바꾸면 화면(SarangbangTab.tsx)의 NAME 도 같이
 ROOT = Path(__file__).resolve().parent.parent
+import sys as _sys
+_SM = str(Path(__file__).resolve().parent.parent / "shared_memory")
+if _SM not in _sys.path:
+    _sys.path.insert(0, _SM)
+import atomic_file  # noqa: E402
+
 STORE = ROOT / "shared_memory" / "store" / "sarangbang"
 ROOMS = STORE / "rooms"
 AGENTS = STORE / "agents.json"
@@ -382,7 +388,7 @@ def _first_model(a: dict) -> dict:
 def _save_agents(rows: list[dict]) -> None:
     tmp = AGENTS.with_suffix(".tmp")
     tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(AGENTS)
+    atomic_file.replace(tmp, AGENTS)
 
 
 def agent(aid: str) -> dict:
@@ -487,7 +493,7 @@ def _save(r: dict) -> None:
         tmp.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
         for i in range(10):          # 백신·색인기가 잠깐 쥐고 있을 수 있다
             try:
-                tmp.replace(_path(r["id"]))
+                atomic_file.replace(tmp, _path(r["id"]))
                 return
             except PermissionError:
                 if i == 9:

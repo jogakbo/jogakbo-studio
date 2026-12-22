@@ -39,6 +39,25 @@ class Offline(unittest.TestCase):
         self.assertNotIn(1, picked)                       # 구분 줄은 빼고
         self.assertLessEqual(sum(min(len(lines[i]), K.LINE_CHARS) for i in picked), K.DOC_CHARS + K.LINE_CHARS)
 
+    def _table_doc(self):
+        return (["# 게임용 PC 추론 엔진"] + [f"게임용 PC 에서 도는 추론 엔진 설명 {i} " + "가" * 90 for i in range(20)]
+                + ["| 양자화 | 라운드 ms | 토큰/라운드 |", "|---|---|---|", "| Q2_0 | 34.3 | 3.23 |", "| IQ2_XS | 42.0 | 3.1 |"])
+
+    def test_title_words_do_not_crowd_out_the_asked_row(self):
+        lines = self._table_doc()
+        terms = K._terms("게임용 PC 추론 엔진 표 라운드 ms IQ2_XS 값")
+        picked = K._pick_lines(lines, 0, terms, [], True, title="게임용 PC 추론 엔진")
+        self.assertIn(len(lines) - 1, picked)             # 물어본 행
+        self.assertIn(len(lines) - 4, picked)             # 그 표의 머리 줄
+
+    def test_column_named_in_title_still_counts(self):
+        lines = [f"압축 이야기 {i} " + "나" * 120 for i in range(20)] + ["| 항목 | E2Mem | Long |", "|---|---|---|", "| 압축 | 2.7배 | 없음 |"]
+        picked = K._pick_lines(lines, 0, ["e2mem", "압축"], [], True, title="E2Mem 과 Long")
+        self.assertIn(len(lines) - 1, picked)
+
+    def test_all_terms_in_title_falls_back(self):
+        self.assertEqual(K._pick_lines(["딴 말", "ppo 는 정책 최적화"], 0, ["ppo"], [], False, title="PPO"), [1])
+
 
 try:
     import knowledge_base as kb

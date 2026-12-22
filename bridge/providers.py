@@ -27,12 +27,20 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+try:
+    import secret_store  # 비밀값 한 곳(C5): 자격 증명 저장소 → .env
+except ImportError:
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared_memory"))
+    import secret_store
+
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "runtime_config.json"
 TIMEOUT = 300
 
 if str(ROOT / "shared_memory") not in sys.path:
     sys.path.insert(0, str(ROOT / "shared_memory"))
+import atomic_file  # noqa: E402
 import call_log  # noqa: E402
 
 
@@ -108,7 +116,7 @@ def save_config(patch: dict) -> dict:
     fd, tmp = tempfile.mkstemp(dir=str(CONFIG.parent), suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, CONFIG)
+    atomic_file.replace(tmp, CONFIG)
     return d
 
 
@@ -116,12 +124,7 @@ def env(name: str) -> str:
     v = (os.environ.get(name) or "").strip()
     if v:
         return v
-    try:
-        m = re.search(rf"(?m)^\s*{re.escape(name)}\s*=\s*(.+?)\s*$",
-                      (ROOT / ".env").read_text(encoding="utf-8", errors="replace"))
-        return m.group(1).strip("'\"") if m else ""
-    except OSError:
-        return ""
+    return secret_store.get(name, env_file=ROOT / ".env")   # 자격 증명 저장소 → 스튜디오 .env (C5)
 
 
 def clean_choice(c) -> dict | None:

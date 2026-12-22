@@ -28,6 +28,13 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+
+try:
+    import secret_store  # 비밀값 한 곳(C5): 자격 증명 저장소 → .env
+except ImportError:
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared_memory"))
+    import secret_store
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,16 +58,8 @@ class NotConfigured(IntegrationError):
 
 # ── 자격증명 ────────────────────────────────────────────────────────────
 def env(key: str, default: str = "") -> str:
-    """조각보 .env 에서 읽는다. 서버의 _env_get 과 같은 파일을 본다."""
-    try:
-        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line.startswith("#") or not line.startswith(f"{key}="):
-                continue
-            return line.split("=", 1)[1].strip().strip('"').strip("'")
-    except OSError:
-        pass
-    return default
+    """자격 증명 저장소 → 조각보 .env (C5, secret_store). 서버의 _env_get 과 같은 곳을 본다."""
+    return secret_store.get(key, default, env_file=ENV_FILE)
 
 
 def require(*keys: str) -> list[str]:

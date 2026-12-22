@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import providers
+import atomic_file      # providers 가 shared_memory 를 길에 넣는다
 
 AUTH = "https://auth.openai.com"
 AUTHORIZE = f"{AUTH}/api/accounts/authorize"
@@ -55,7 +56,7 @@ def _save(d: dict) -> None:
     fd, tmp = tempfile.mkstemp(dir=str(STORE.parent), suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(d, f)
-    os.replace(tmp, STORE)
+    atomic_file.replace(tmp, STORE)
 
 
 def _b64(b: bytes) -> str:

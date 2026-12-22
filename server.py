@@ -8,6 +8,7 @@
   GET  /api/agents/:id
   PATCH /api/agents/:id
   GET/POST /api/departments · PATCH/DELETE /api/departments/:id  (부서 — 12-09)
+  GET  /api/schedules · POST /api/schedules/toggle  (정기 작업 — 12-17)
   GET  /api/events
   GET  /api/events/stream  (SSE)
   POST /api/workflow/trigger
@@ -38,6 +39,13 @@ try:
 except ImportError:
     HAS_PSUTIL = False
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
+# 한글 윈도우 창(cp949)에서 바로 띄우면 '—' 한 글자를 찍다가 서버가 통째로 죽었다(Ollama 가 꺼져 있을 때 나오는 줄).
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):      # 창 없이 떠서 출력이 없을 때
+        pass
 
 def _activity() -> dict:
     """지금 **실제로** 뭐가 돌고 있나. 화면의 `cycleStatus` 자리에 들어간다.
@@ -387,21 +395,14 @@ _cal_oauth: dict = {"state": "", "code": "", "error": "", "started_at": 0.0}
 
 
 def _env_get(key: str) -> str:
-    if not ENV_FILE.exists():
-        return ""
-    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        if line.startswith(f"{key}=") and not line.startswith("#"):
-            return line.split("=", 1)[1].strip().strip('"')
-    return ""
+    """자격 증명 저장소 → 스튜디오 .env (C5, shared_memory/secret_store)."""
+    import secret_store
+    return secret_store.get(key)
 
 
 def _env_set(key: str, value: str) -> None:
-    lines = []
-    if ENV_FILE.exists():
-        lines = [l for l in ENV_FILE.read_text(encoding="utf-8").splitlines()
-                 if not l.startswith(f"{key}=")]
-    lines.append(f'{key}="{value}"')
-    ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    import secret_store
+    secret_store.save({key: value}, ENV_FILE)   # 저장소로 옮긴 키는 저장소에만(C5) — .env 에 되살리지 않는다
 
 
 def _yt_catch_code(timeout: int = 180, box: dict | None = None) -> None:
@@ -780,8 +781,13 @@ import disk_guard
 import notify
 import file_proposals
 import projects
+import origin_guard
 import trash
 import departments
+try:
+    import schedules          # 이 PC 의 예약 작업 화면. 공개판에는 없다(make_bundle.py EXCLUDE_FILE)
+except ImportError:
+    schedules = None
 import usage_log
 
 
@@ -1505,10 +1511,22 @@ _UI_GZ_CACHE: dict = {}            # (경로, 수정시각) → 압축본. _serv
 _KB_TREE_TTL = 60.0
 
 
+def _kb_tree_dirs() -> list[tuple[str, str, str]]:
+    """KB_TREE_DIRS + 가져온 묶음(raw/imports/<이름>) 하나에 한 칸. 묶음은 그때그때 생긴다."""
+    extra = []
+    try:
+        for rel in knowledge_base.import_dirs():
+            extra.append((rel, f"가져온 노트 · {rel.rsplit('/', 1)[-1]}",
+                          "다른 노트 앱에서 가져온 글 — 확인되지 않은 자료"))
+    except Exception:  # noqa: BLE001
+        pass
+    return KB_TREE_DIRS + extra
+
+
 def _kb_tree_sig(root) -> tuple:
     """폴더들의 수정 시각. 파일이 생기거나 지워지면 폴더 시각이 바뀐다."""
     sig = []
-    for rel, _l, _h in KB_TREE_DIRS:
+    for rel, _l, _h in _kb_tree_dirs() + [("raw/imports", "", "")]:
         try:
             sig.append((rel, (root / rel).stat().st_mtime_ns))
         except OSError:
@@ -1557,7 +1575,7 @@ def _kb_tree_build() -> dict:
     except Exception:  # noqa: BLE001
         KINDS, KIND_LABEL, kind_of = (), {}, {}
 
-    for rel, label, hint in KB_TREE_DIRS:
+    for rel, label, hint in _kb_tree_dirs():
         d = root / rel
         if not d.is_dir():
             continue
@@ -1863,7 +1881,6 @@ def _json_resp(handler, status: int, data: dict | list):
         handler.send_header("Content-Encoding", "gzip")
         handler.send_header("Vary", "Accept-Encoding")
     handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("Access-Control-Allow-Origin", "*")
     handler.end_headers()
     handler.wfile.write(body)
 
@@ -1880,6 +1897,21 @@ def _json_resp(handler, status: int, data: dict | list):
 # 그대로 통과한다 — 안 그러면 자동화가 전부 401 로 멈춘다.
 ACCESS_KEY = (_env_get("MYUNGTECH_ACCESS_KEY")
               or os.environ.get("MYUNGTECH_ACCESS_KEY", "")).strip()
+
+
+def _lock_if_key_unreadable(key: str) -> str:
+    """열쇠를 자격 증명 저장소로 옮겼는데 못 읽으면 아무도 모르는 열쇠로 잠근다.
+    빈 값으로 두면 '열쇠 없음 = 무인증' 이 되어 터널이 그대로 열린다(C5).
+    세션 0(보보 게이트웨이)에서 뜬 서버가 저장소를 못 읽는 경우다. 이 PC 직접 접속은 그대로 된다."""
+    import secret_store
+    if key or "MYUNGTECH_ACCESS_KEY" not in secret_store.indexed():
+        return key
+    print("[server] 경고: 접근 열쇠를 저장소에서 못 읽어 원격 접속을 모두 막습니다. "
+          "이 PC 에서 RESTART.bat 으로 다시 띄우세요.", file=sys.stderr, flush=True)
+    return os.urandom(32).hex()
+
+
+ACCESS_KEY = _lock_if_key_unreadable(ACCESS_KEY)
 SESSION_TTL = 30 * 24 * 3600          # 폰에서 매번 다시 치게 하면 안 쓰게 된다
 _SESSION_SECRET = hashlib.sha256(b"myungtech-session|" + ACCESS_KEY.encode()).digest()
 
@@ -2009,6 +2041,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # 조용하게
 
+    def end_headers(self):
+        # 남의 사이트가 이 화면을 틀 안에 넣어 누르게 하거나, 파일 형식을 멋대로 짐작하지 못하게 한다.
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
     def _origin(self) -> str:
         """휴지통 알림에 적는 "어디서 지웠나". 본인 행위인지 가리는 단서다."""
         if self._local_direct():
@@ -2134,14 +2172,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+    def _foreign(self) -> bool:
+        """다른 웹사이트가 보낸 요청이면 403 으로 끝내고 True. 규칙은 origin_guard.py."""
+        why = origin_guard.problem(self.headers, bool(ACCESS_KEY))
+        if not why:
+            return False
+        self.close_connection = True    # 본문을 읽지 않고 답하므로 연결을 이어 쓰면 안 된다
+        _json_resp(self, 403, {"error": why})
+        return True
 
     def do_OPTIONS(self):
+        # 화면과 API 가 같은 주소라 사전 확인에 허락할 상대가 없다. CORS 머리말을 주지 않는다.
+        if self._foreign():
+            return
         self.send_response(204)
-        self._cors()
         self.end_headers()
 
     def _upload(self) -> None:
@@ -2187,8 +2231,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read_body(self) -> dict:
         length = int(self.headers.get("Content-Length", 0))
-        if length == 0:
+        if length <= 0:
             return {}
+        if length > UPLOAD_MAX_BODY:        # 읽기 전에 거절한다. 다 읽으면 메모리가 이미 찬 뒤다
+            self.close_connection = True
+            raise ValueError("보낸 내용이 너무 큽니다")
         raw = self.rfile.read(length)
         # UTF-8 우선, 실패 시 CP949(Windows 한글 curl) → 최후엔 replace
         for enc in ("utf-8", "cp949"):
@@ -2217,8 +2264,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guard(self, verb: str) -> None:
         try:
+            if self._foreign():
+                return
             getattr(self, f"_route_{verb}")()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             # 브라우저가 먼저 끊었다. 우리 잘못이 아니고 쓸 곳도 없다.
             pass
         except Exception:                           # noqa: BLE001
@@ -2286,6 +2335,7 @@ class Handler(BaseHTTPRequestHandler):
             _json_resp(self, 200, {
                 "status": "ok",
                 "server": {"ok": True, "version": "1.3"},
+                "schedules": bool(schedules),     # 화면이 「정기 작업」 탭을 보일지
                 "vllm":   {"ok": vllm_ok, "host": OLLAMA_HOST, "error": vllm_err},
                 "knowledge_base": {"ok": kb_ok, "path": kb_path, "error": kb_err},
                 "workspace": {"ok": ws_ok, "path": str(WORKSPACE_ROOT)},
@@ -2303,6 +2353,15 @@ class Handler(BaseHTTPRequestHandler):
             _json_resp(self, 200, {"departments": departments.listing(),
                                    "palette": departments.PALETTE,
                                    "max": departments.MAX_DEPTS})
+
+        # ── GET /api/departments/<id>/spend  (비용 상한 칸에 보일 오늘·이번 달 쓴 돈)
+        elif path.startswith("/api/departments/") and path.endswith("/spend"):
+            dept_id = path[len("/api/departments/"):-len("/spend")]
+            if not departments.exists(dept_id):
+                _json_resp(self, 404, {"error": "없는 부서입니다"})
+                return
+            import dept_budget
+            _json_resp(self, 200, {"spent": dept_budget.spent(dept_id), "over": dept_budget.over(dept_id)})
 
         # ── GET /api/agents
         elif path == "/api/agents":
@@ -2351,7 +2410,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "keep-alive")
-            self._cors()
             self.end_headers()
 
             # 기존 이벤트 전송
@@ -2384,7 +2442,7 @@ class Handler(BaseHTTPRequestHandler):
                 import knowledge_base as _kb
                 import kb_embed as _emb
                 counts = {}
-                for cat in _kb.SEARCH_DIRS:
+                for cat in _kb.search_dirs():
                     try:
                         counts[cat] = len(list((_kb.KB_PATH / cat).glob("*.md")))
                     except OSError:
@@ -2693,6 +2751,13 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             _json_resp(self, 200, usage_log.summary(_qs_int(qs, "days", 7, lo=1, hi=365)))
 
+        # ── GET /api/schedules  (정기 작업 — 판정은 secretary cron_report.health() 그대로, C7)
+        elif path == "/api/schedules" and schedules:
+            try:
+                _json_resp(self, 200, schedules.listing())
+            except Exception as e:  # noqa: BLE001
+                _json_resp(self, 500, {"error": f"정기 작업을 읽지 못했습니다: {type(e).__name__}"})
+
         # ── GET /api/trash  (휴지통 목록 — 본문은 싣지 않는다)
         elif path == "/api/trash":
             try:
@@ -2882,11 +2947,13 @@ class Handler(BaseHTTPRequestHandler):
             if ENV_FILE.exists():
                 for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
                     if "=" in line and not line.startswith("#"):
-                        k = line.split("=")[0].strip()
-                        v = line.split("=", 1)[1].strip().strip('"')
-                        keys[k] = bool(v)
-                        if v and k in ALLOWED_ENV_KEYS:
-                            hints[k] = _mask(v)
+                        keys.setdefault(line.split("=")[0].strip(), False)
+            import secret_store              # 자격 증명 저장소로 옮긴 키도 '저장됨'(C5)
+            for k in set(keys) | set(secret_store.names()):
+                v = secret_store.get(k)
+                keys[k] = bool(v)
+                if v and k in ALLOWED_ENV_KEYS:
+                    hints[k] = _mask(v)
             _json_resp(self, 200, {"keys": keys, "hints": hints})
 
         # ── GET /api/models  (Ollama 설치 모델 목록)
@@ -3015,6 +3082,15 @@ class Handler(BaseHTTPRequestHandler):
         # ── GET /api/knowledge/tree  (지식베이스 탭 사이드바)
         elif path == "/api/knowledge/tree":
             _json_resp(self, 200, _kb_tree())
+
+        # ── GET /api/knowledge/imports  (다른 노트 앱에서 가져온 묶음 목록, 12-21)
+        elif path == "/api/knowledge/imports":
+            if knowledge_base is None or not knowledge_base.available():
+                _json_resp(self, 409, {"error": "위키 폴더를 찾지 못했습니다"})
+                return
+            import kb_import
+            _json_resp(self, 200, {"imports": kb_import.list_imports(knowledge_base.KB_PATH),
+                                   "local": self._local_direct()})
 
         # ── GET /api/knowledge/doc?path=concepts/transformer.md  (뷰어)
         elif path == "/api/knowledge/doc":
@@ -3268,11 +3344,11 @@ class Handler(BaseHTTPRequestHandler):
         if self._blocked(path):
             return
 
-        # ── PATCH /api/departments/<id>  {name?, work?, color?, tier?, order?, checks?}
+        # ── PATCH /api/departments/<id>  {name?, work?, color?, tier?, order?, checks?, cost_cap?}
         if path.startswith("/api/departments/"):
             dept_id = path[len("/api/departments/"):]
             body = self._read_body() or {}
-            patch = {k: body[k] for k in ("name", "work", "color", "tier", "order", "checks") if k in body}
+            patch = {k: body[k] for k in ("name", "work", "color", "tier", "order", "checks", "cost_cap") if k in body}
             if not patch:
                 _json_resp(self, 400, {"error": "고칠 것이 없습니다"})
                 return
@@ -3553,6 +3629,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             moved, missing = trash.move(items, self._origin())
             _json_resp(self, 200, {"ok": bool(moved), "moved": moved, "missing": missing})
+
+        # ── POST /api/schedules/toggle  {name, enabled}  (schedules.TOGGLE_OK 에 맞는 작업만)
+        elif path == "/api/schedules/toggle" and schedules:
+            body = self._read_body() or {}
+            name = str(body.get("name") or "")
+            if not isinstance(body.get("enabled"), bool):
+                _json_resp(self, 400, {"error": "enabled 는 true 또는 false 입니다"})
+                return
+            ok, err = schedules.set_enabled(name, body["enabled"])
+            _json_resp(self, 200 if ok else 400, {"ok": ok, "error": err} if err else {"ok": ok})
 
         # ── POST /api/trash/restore  {ids:[…]} 또는 {all:true}
         elif path == "/api/trash/restore":
@@ -4008,14 +4094,8 @@ class Handler(BaseHTTPRequestHandler):
             if problems:
                 _json_resp(self, 400, {"ok": False, "error": " / ".join(problems)})
                 return
-            lines: list[str] = []
-            if ENV_FILE.exists():
-                for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-                    if line.split("=")[0].strip() not in given:
-                        lines.append(line)
-            for k, v in given.items():
-                lines.append(f'{k}="{v}"')
-            ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            import secret_store
+            secret_store.save(given, ENV_FILE)   # 저장소로 옮긴 키는 저장소에만, 나머지는 .env(C5)
             _json_resp(self, 200, {"ok": True, "saved": list(given.keys())})
 
         # ── POST /api/workflow/run  (UI 채팅 → 즉시 태스크 + 폴링 결과 반환)
@@ -4200,6 +4280,76 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if _kb_is_git():
                 out["sync_steps"] = _kb_sync(f"add: {out['path']}")
+            _json_resp(self, 200, out)
+
+        # ── POST /api/knowledge/import  (Obsidian 볼트 가져오기, 모델 없음, 12-21)
+        #   {zip: base64, filename, name?, apply?}  또는  {path: "D:\\vault", name?, apply?}
+        #   apply 가 없으면 미리 보기만 한다(아무것도 쓰지 않음). 폴더 경로는 이 PC 에서 직접 온
+        #   요청만 받는다 — 원격에서 서버 PC 의 아무 폴더나 읽게 하지 않는다.
+        elif path == "/api/knowledge/import":
+            if knowledge_base is None or not knowledge_base.available():
+                _json_resp(self, 409, {"ok": False, "error": "위키 폴더를 찾지 못했습니다"})
+                return
+            if int(self.headers.get("Content-Length", 0) or 0) > UPLOAD_MAX_BODY:
+                _json_resp(self, 413, {"ok": False, "error": "zip 이 너무 큽니다 (25MB 까지). 큰 볼트는 이 PC 에서 폴더 경로로 넣으세요"})
+                return
+            body = self._read_body()
+            import base64
+            import kb_import
+            kb = knowledge_base.KB_PATH
+            name = str(body.get("name") or "")[:60]
+            try:
+                if body.get("path"):
+                    if not self._local_direct():
+                        raise kb_import.ImportError_("폴더 경로는 이 PC 에서만 쓸 수 있습니다. 원격에서는 zip 으로 올리세요")
+                    src = Path(str(body["path"]).strip().strip('"'))
+                    if not src.is_absolute() or not (src.is_dir() or src.suffix.lower() == ".zip"):
+                        raise kb_import.ImportError_("볼트 폴더나 .zip 의 전체 경로를 적어 주세요")
+                    if kb.resolve() == src.resolve() or kb.resolve() in src.resolve().parents:
+                        raise kb_import.ImportError_("위키 폴더 안은 가져올 수 없습니다")
+                    pl = kb_import.plan(src, kb, name)
+                elif body.get("zip"):
+                    try:
+                        raw = base64.b64decode(str(body["zip"]).split(",", 1)[-1], validate=True)
+                    except Exception:  # noqa: BLE001
+                        raise kb_import.ImportError_("파일을 읽지 못했습니다 (base64)") from None
+                    pl = kb_import.plan_upload(raw, str(body.get("filename") or ""), kb, name)
+                else:
+                    raise kb_import.ImportError_("zip 이나 path 가 필요합니다")
+                s = kb_import.short_summary(pl.summary())
+                if s["rejected"]:
+                    _json_resp(self, 400, {"ok": False, "error": s["rejected"], "preview": s})
+                    return
+                if not body.get("apply"):
+                    _json_resp(self, 200, {"ok": True, "preview": s})
+                    return
+                out = kb_import.apply_locked(pl, kb)
+            except kb_import.ImportError_ as e:
+                _json_resp(self, 400, {"ok": False, "error": str(e)})
+                return
+            except Exception as e:  # noqa: BLE001
+                _json_resp(self, 500, {"ok": False, "error": f"가져오지 못했습니다: {str(e)[:200]}"})
+                return
+            out["preview"] = s
+            if body.get("sync", True) and _kb_is_git():
+                out["sync_steps"] = _kb_sync(f"import: {out['path']}")
+            _json_resp(self, 200, out)
+
+        # ── POST /api/knowledge/import/undo  {name, force?}  (가져온 묶음 하나를 지운다)
+        elif path == "/api/knowledge/import/undo":
+            if knowledge_base is None or not knowledge_base.available():
+                _json_resp(self, 409, {"ok": False, "error": "위키 폴더를 찾지 못했습니다"})
+                return
+            body = self._read_body()
+            import kb_import
+            try:
+                out = kb_import.undo_locked(str(body.get("name") or ""), knowledge_base.KB_PATH,
+                                            bool(body.get("force")))
+            except kb_import.ImportError_ as e:
+                _json_resp(self, 400, {"ok": False, "error": str(e)})
+                return
+            if body.get("sync", True) and _kb_is_git():
+                out["sync_steps"] = _kb_sync(f"import undo: {out['removed']}")
             _json_resp(self, 200, out)
 
         # ── POST /api/knowledge/links  {text 또는 urls[]}  (링크 → 읽기·요약·위키 문서, 백그라운드, 12-11)

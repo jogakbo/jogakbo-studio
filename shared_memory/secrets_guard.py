@@ -139,7 +139,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     samples = [
         'OPENROUTER_API_KEY="sk-or-v1-abcdef0123456789abcdef0123456789abcdef"',
-        'TELEGRAM_BOT_TOKEN=8319472011:AAFkq2_mXnRzLpQ7vVbYc1dEf3GhIjKlMnO',
+        'TELEGRAM_BOT_TOKEN=1234567890:AAexampleexampleexampleexampleexampl',
         'GMAIL_APP_PASSWORD="abcd efgh ijkl mnop"',
         'API_KEY=<your-key-here>',
         'PASSWORD=여기에 입력하세요',

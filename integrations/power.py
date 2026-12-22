@@ -48,6 +48,8 @@ def read() -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"error": f"nvidia-smi 실패: {exc}"}
     v = [x.strip() for x in out.split(",")]
+    if len(v) < len(_FIELDS):          # 드라이버가 없으면 nvidia-smi 가 오류 문장을 표준 출력에 쓴다
+        return {"error": f"nvidia-smi 가 값을 주지 않음: {out[:120]}"}
 
     def num(x):
         try:
