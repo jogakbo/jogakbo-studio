@@ -49,7 +49,7 @@
 |---|---|
 | OS | Windows 10 이상 (기본). 리눅스·WSL·Docker 도 됩니다 — [docs/INSTALL-LINUX.md](docs/INSTALL-LINUX.md) |
 | Python | 3.11 이상 |
-| Node.js | 18 이상 (소스에서 화면을 빌드할 때만. 설치판에는 필요 없음) |
+| Node.js | 20.19 이상 또는 22.12 이상 (소스에서 화면을 빌드할 때만. 설치판에는 필요 없음) |
 | [Ollama](https://ollama.com) | 로컬 폴백 두뇌. `ollama pull qwen2.5:7b` |
 | GPU | 필수는 아니지만 7B 이상 모델에는 있는 편이 낫습니다 |
 

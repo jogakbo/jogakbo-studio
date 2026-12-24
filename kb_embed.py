@@ -95,6 +95,8 @@ CACHE_NAME = ".embed_cache.json"
 
 # 마지막 실패 사유. 조회는 조용히 넘어가지만 진단은 할 수 있어야 한다.
 LAST_ERROR = ""
+# 마지막 sync 가 임베딩하지 못하고 남긴 문서 수. 0 이 아니면 덜 된 것이다.
+LAST_LEFT = 0
 
 
 # ── Ollama ───────────────────────────────────────────────────────────
@@ -331,6 +333,7 @@ def sync(kb_path: Path, nodes: dict[str, dict], *, batch: int = 32,
     """바뀐 문서만 다시 임베딩한다. (새로 만든 수, 전체 수)."""
     cache = _load_cache(kb_path)
     docs = cache.setdefault("docs", {})
+    global LAST_LEFT
 
     todo: list[tuple[str, str, str]] = []   # (slug, 텍스트, 해시)
     for slug, meta in nodes.items():
@@ -367,6 +370,7 @@ def sync(kb_path: Path, nodes: dict[str, dict], *, batch: int = 32,
             made += 1
         if verbose:
             print(f"  {made}/{len(todo)}")
+    LAST_LEFT = len(todo) - made
 
     # 사라진 문서의 벡터는 버린다. 안 버리면 지운 문서가 계속 검색된다.
     for slug in [s for s in docs if s not in nodes]:
@@ -474,10 +478,16 @@ if __name__ == "__main__":
     if cmd == "sync":
         nodes = dict(kb.load_graph().get("nodes") or {})
         nodes.update(kb._experience_nodes())  # noqa: SLF001
-        print(f"문서 {len(nodes)}건 · 모델 {MODEL}")
         made, total = sync(kbp, nodes, verbose=True)
+        # 첫 줄이 정기 작업 보고에 그대로 실린다. 못 했으면 첫 줄부터 못 했다고 적는다(2026-12-23:
+        # Ollama 가 꺼져 하나도 못 만들었는데 '뜻 벡터: ok — 문서 1495건' 으로 보고됐다).
+        if LAST_LEFT:
+            print(f"뜻 벡터를 다 만들지 못함: {LAST_LEFT}건 남음 ({LAST_ERROR or '사유 미상'})")
+        print(f"문서 {len(nodes)}건 · 모델 {MODEL}")
         print(f"새로 만든 벡터 {made}건 · 캐시 {total}건")
         print(json.dumps(stats(kbp), ensure_ascii=False, indent=2))
+        if LAST_LEFT:
+            raise SystemExit(1)
     elif cmd == "ask":
         q = " ".join(sys.argv[2:]) or "비동기 제어 지연 보상"
         print(f"질의: {q}\n")

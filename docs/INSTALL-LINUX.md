@@ -24,7 +24,7 @@ bash install.sh
 |---|---|---|
 | 1 Python 3.11 이상 | `python3.13` ~ `python3` 을 찾습니다 | 설치 명령을 알려 줍니다(Ubuntu 22.04 는 deadsnakes PPA) |
 | 2 실행 환경 | 폴더 안에 `.venv` 를 만들고 `requirements.txt` 를 설치합니다 | `python3-venv` 가 없으면 설치 명령을 알려 줍니다 |
-| 3 화면 파일 | `virtual-office/dist` 가 있는지 봅니다 | 설치판 zip 에는 들어 있습니다. 저장소에서 받았으면 Node.js 로 빌드합니다 |
+| 3 화면 파일 | `virtual-office/dist` 가 있는지 봅니다 | 설치판 zip 에는 들어 있습니다. 저장소에서 받았으면 Node.js(20.19 이상 또는 22.12 이상)로 빌드합니다 |
 | 4 Ollama (선택) | 로컬 모델 프로그램을 찾습니다 | 공식 설치 스크립트로 설치할지 묻습니다. WSL 이면 Windows 쪽 Ollama 를 그대로 씁니다 |
 | 5 코드 실행 격리 (선택) | bubblewrap 이 있고 실제로 격리를 만들 수 있는지 봅니다 | 에이전트가 코드를 돌리는 기능만 멈춥니다 |
 | 6 켜기 | 서버와 디스패처를 띄웁니다 | |

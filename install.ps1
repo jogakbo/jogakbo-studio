@@ -78,6 +78,13 @@ if (-not (Test-Path $distIndex)) {
         Write-Host $getZip -ForegroundColor Yellow
         exit 1
     }
+    # 화면 빌드 도구(vite 8)가 요구하는 버전. 낮으면 npm ci 뒤에야 알기 힘든 오류로 멈춘다(12-24).
+    $nodeVer = [version]((& node -v) -replace '^v', '' -replace '-.*$', '')
+    if ($nodeVer -lt [version]'20.19.0' -or ($nodeVer.Major -eq 21) -or ($nodeVer.Major -eq 22 -and $nodeVer.Minor -lt 12)) {
+        Write-Host "  Node.js $nodeVer 로는 빌드할 수 없습니다. 20.19 이상 또는 22.12 이상이 필요합니다." -ForegroundColor Yellow
+        Write-Host $getZip -ForegroundColor Yellow
+        exit 1
+    }
     # npm run 은 cmd.exe 로 돈다. 경로에 & 가 있으면(예: C:\Users\EH R&C) cmd 가 거기서 명령을 끊어 빌드가 깨진다(12-09).
     # 그래서 npm ci 만 npm 으로 하고, 빌드 단계는 node 로 직접 부른다(package.json 의 prebuild·build 와 같은 순서).
     Push-Location (Join-Path $here 'virtual-office')

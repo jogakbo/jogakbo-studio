@@ -822,6 +822,7 @@ def _seed_scores(query: str, *, max_seeds: int = 6) -> dict[str, float]:
             s = _score_meta(terms, slug, meta, query) * float(meta.get("weight", 1.0))
             if s:
                 scores[slug] = max(scores.get(slug, 0.0), s)
+    titled = max(scores.values(), default=0.0)      # 제목·태그·별칭으로 맞은 가장 센 점수
 
     if not scores:
         # 제목·태그로 못 찾으면 본문까지 훑는다. search() 는 구절을 통째로
@@ -861,8 +862,12 @@ def _seed_scores(query: str, *, max_seeds: int = 6) -> dict[str, float]:
     emb: list[tuple[str, float]] = []
     try:
         import kb_embed
-        emb = sorted(kb_embed.rank(KB_PATH, query, limit=EMBED_SEATS * 2).items(),
-                     key=lambda kv: -kv[1])
+        # 하한 없이 받는다. 빈 결과가 "임베딩을 못 썼다" 는 뜻 하나만 갖게 하려는 것이다(아래 _off_topic).
+        near = sorted(kb_embed.rank(KB_PATH, query, limit=EMBED_SEATS * 2, min_sim=-1.0).items(),
+                      key=lambda kv: -kv[1])
+        if near and _off_topic(query, terms, titled, near[0][1]):
+            return {}
+        emb = [(s, v) for s, v in near if v >= kb_embed.MIN_SIM]
     except Exception:  # noqa: BLE001
         pass      # 임베딩이 없으면 어휘와 최신만으로 간다
 
@@ -915,8 +920,28 @@ def _seed_scores(query: str, *, max_seeds: int = 6) -> dict[str, float]:
     _LAST_EMBED_SEEDS.clear()
     _LAST_EMBED_SEEDS.update(set(out) - before)
     take(lex, cap, lexical=True)                             # 나머지는 어휘가
-    _promote_strong_embed(out, emb)
+    _promote_strong_embed(out, emb, describing=len(query.split()) >= DESCRIBING_WORDS)
     return out
+
+
+# ── 위키에 없는 이야기면 자료를 붙이지 않는다(2026-12-23) ─────────────────
+#
+# "내일 서울에 비가 오는지 알려 줘" 에 MoE 논문이, "바닷가 식당 추천해 줘" 에 조각보 설계 문서가
+# "실제로 조회한 자료" 로 붙었다. '하는지'·'만한' 같은 군말이 본문이나 제목에 맞은 것이다.
+# 무관한 질문 20개를 재니 20개 모두 자료가 붙었다. 군말 목록을 늘리는 것으로는 끝이 없다.
+# 유사도만으로는 못 가른다("서튼이 누구야" 0.37). 그러나 그런 질문은 제목·별칭이 6.5 이상으로 맞는다.
+# 그래서 **뜻도 멀고(0.45 미만) 제목도 스친 정도(3.0 미만)** 일 때만 없다고 한다.
+OFF_TOPIC_SIM = float(os.environ.get("KB_OFF_TOPIC_SIM", "0.45"))
+OFF_TOPIC_TITLE = 3.0
+
+
+def _off_topic(query: str, terms: list[str], titled: float, sim: float) -> bool:
+    if sim >= OFF_TOPIC_SIM or titled >= OFF_TOPIC_TITLE:
+        return False
+    if len(query.split()) < 4:
+        return False          # 이름 하나만 물은 짧은 질문은 뜻 벡터가 약하다. 본문에 적힌 것이 맞을 수 있다
+    # 영문·숫자가 든 말(제품·모델 이름, 번호)도 뜻 벡터가 약하다. 글자가 맞은 쪽을 믿는다
+    return not any(re.search(r"[a-z0-9]", t) for t in terms)
 
 
 # ── 뜻이 아주 가까운 임베딩 씨앗은 2등으로 올린다(2026-12-10) ─────────────
@@ -942,20 +967,44 @@ EMBED_STRONG = float(os.environ.get("KB_EMBED_STRONG", "0.55"))
 # 정답 6건은 2등과 0.040~0.186 벌어졌고, kb_eval 의 우연한 1등들은
 # 0.002~0.024 였다. 그 사이 0.03 으로 자른다.
 EMBED_GAP = float(os.environ.get("KB_EMBED_GAP", "0.03"))
+# 이만큼 길게 물으면 이름을 대지 않고 **설명하는** 질의로 본다. 짧은 질의("RAG 검색 품질 평가")는
+# 낱말이 맞은 문서가 대개 옳아서, 차이가 작은 임베딩 1위에게 자리를 주면 오히려 나빠졌다(12-23).
+DESCRIBING_WORDS = 6
 
 
 def _promote_strong_embed(out: dict[str, float],
-                          emb: list[tuple[str, float]]) -> None:
+                          emb: list[tuple[str, float]], *, describing: bool = False) -> None:
     if len(out) < 2 or not emb:
         return
     slug, sim = emb[0]
     runner = emb[1][1] if len(emb) > 1 else 0.0
-    if sim < EMBED_STRONG or sim - runner < EMBED_GAP or slug not in out:
+    if sim < EMBED_STRONG or slug not in out:
         return
-    top = max(out.values())
-    if out[slug] < top:
-        # 1등 바로 아래. 1등과 같은 점수면 정렬이 흔들리므로 조금 깎는다.
-        out[slug] = top * 0.99
+    if sim - runner < EMBED_GAP:
+        if not describing:
+            return
+        # 가깝기는 한데 2등과 비슷비슷하다. 2등 자리까지는 못 주고 3등에만 앉힌다(12-23).
+        # 전에는 아무것도 안 해서, 정답이 뜻으로 1위인데도 새 논문 하나가 차이를 0.030 에서
+        # 0.028 로 줄이자 5위 밖으로 떨어졌다. 위키가 자랄 때마다 경계에 선 것이 이렇게 흔들린다.
+        _seat(out, slug, 2)
+        return
+    _seat(out, slug, 1)          # 1등 바로 아래
+
+
+def _seat(out: dict[str, float], slug: str, pos: int) -> None:
+    """slug 를 pos 번째(0부터) 자리로 올린다. 이미 그 위면 그대로 둔다.
+
+    바로 윗자리 점수 × 0.99 만 주면 모자랐다. 어휘 점수는 같은 값이 흔해서 2~5등이 동점이면
+    그 0.99 배는 6등이 된다(12-23 실측: 뜻으로 1위인 논문이 5위에 남았다). 밀려난 것들도 같이 낮춘다.
+    """
+    order = sorted(out, key=lambda s: -out[s])
+    if len(order) <= pos or order.index(slug) <= pos:
+        return
+    order.remove(slug)
+    out[slug] = out[order[pos - 1]] * 0.99
+    for s in order[pos:]:
+        if out[s] >= out[slug]:
+            out[s] = out[slug] * 0.99
 
 
 def _strip_front(text: str) -> str:

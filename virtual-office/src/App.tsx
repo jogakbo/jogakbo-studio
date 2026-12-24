@@ -944,15 +944,6 @@ function MainScreen() {
     return () => { stop = true; clearInterval(t); };
   }, [activeTab]);
 
-  useEffect(() => {
-    const ea = (window as any).electronAPI;
-    if (!ea?.onMenuCommand) return;
-    ea.onMenuCommand((_e: any, cmd: string) => {
-      if (cmd === 'new-chat') { setAssistantSid(''); setMessages([]); }
-      if (cmd === 'new-chat' || cmd === 'briefing') void refreshBrief();
-    });
-  }, []);
-
   // id 가 `Date.now()` 였다. 같은 밀리초에 두 줄이 들어가면 겹친다 —
   // 실제로 "Encountered two children with the same key" 가 났다. 사용자 줄과
   // 대기 줄("⏳ 생각하는 중…")을 연달아 넣으므로 흔하게 난다.

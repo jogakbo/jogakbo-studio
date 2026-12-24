@@ -44,6 +44,10 @@ ALLOW = {"jogakbo.dev@gmail.com",          # 조각보 공용 연락처(공개�
          'API_KEY="{SECRET_A}"'}
 
 
+# .env 에 있어도 비밀이 아닌 값. 12-24 라우터에 HOST=127.0.0.1 을 넣자 이 주소를 쓰는 파일이 전부 걸렸다.
+NOT_SECRET = {"127.0.0.1", "localhost"}
+
+
 def real_values() -> set[str]:
     """이 PC 의 .env 들에 든 실제 값(8자 이상). 공개본에 같은 글자가 있으면 그대로 새는 것이다.
     값을 코드에 적지 않으려고 검사할 때 읽기만 한다."""
@@ -53,7 +57,7 @@ def real_values() -> set[str]:
             for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
                 if "=" in line and not line.lstrip().startswith("#"):
                     v = line.split("=", 1)[1].strip().strip("'\"")
-                    if len(v) >= 8 and not v.lower() in ("true", "false") and not v.startswith(("http", "D:", "C:", "/")):
+                    if len(v) >= 8 and v.lower() not in NOT_SECRET and not v.startswith(("http", "D:", "C:", "/")):
                         vals.add(v)
         except OSError:
             pass

@@ -5382,7 +5382,8 @@ button.pj-deliv-item[aria-expanded="true"] { background: var(--glass-hi); border
 }
 
 .kb-body {
-  font-family: 'Noto Serif KR', Georgia, 'Times New Roman', serif;
+  /* 전에는 Noto Serif KR 였는데 담지 않은 글꼴이라 한글이 비트맵 바탕체로 떨어졌다(12-24). fonts.css 에 있는 것만 쓴다 */
+  font-family: 'Noto Sans KR', system-ui, sans-serif;
   font-size: 16px; line-height: 1.85; color: var(--text);
 }
 .kb-p { margin: 0 0 1.1em; }
